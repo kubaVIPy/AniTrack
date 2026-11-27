@@ -4,27 +4,8 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>AniTrack - Live Anime Tracker</title>
-        <script src="https://cdn.tailwindcss.com"></script>
-        <script>
-            tailwind.config = {
-                theme: {
-                    extend: {
-                        colors: {
-                            brand: {
-                                400: "#a78bfa",
-                                500: "#8b5cf6",
-                                600: "#7c3aed",
-                            },
-                            darkCard: "#0f172a",
-                            darkBorder: "#1e293b",
-                            darkBg: "#0b0f19",
-                        },
-                    },
-                },
-            };
-        </script>
-      <script type="module" crossorigin src="./assets/index-B28xIB2E.js"></script>
-      <link rel="stylesheet" crossorigin href="./assets/index-gSxT5WOa.css">
+      <script type="module" crossorigin src="./assets/index-DV-vc7rO.js"></script>
+      <link rel="stylesheet" crossorigin href="./assets/index-NV-aaUq1.css">
     </head>
     <body class="bg-darkBg text-slate-100 min-h-screen">
         <!-- Loading State Overlay -->
@@ -91,6 +72,7 @@
                             </p>
                         </div>
                         <form id="malForm" class="mt-6 space-y-3">
+                            <label for="usernameInput" class="sr-only">MyAnimeList username</label>
                             <input
                                 id="usernameInput"
                                 type="text"
@@ -164,6 +146,20 @@
                 </div>
             </header>
 
+            <div
+                id="dashboardNotice"
+                class="hidden mt-5 flex items-center justify-between gap-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100"
+                role="status"
+                aria-live="polite"
+            >
+                <span id="dashboardNoticeText"></span>
+                <button
+                    id="dashboardRetryBtn"
+                    class="hidden shrink-0 rounded-lg bg-amber-500/20 px-3 py-2 font-bold hover:bg-amber-500/30"
+                    type="button"
+                >Retry</button>
+            </div>
+
             <!-- Guest Search & Add Area (Only visible in Guest Mode) -->
             <div
                 id="guestSearchArea"
@@ -177,6 +173,7 @@
                     countdowns and progress trackers to your guest watchlist.
                 </p>
                 <div class="mt-4 flex gap-3">
+                    <label for="guestSearchInput" class="sr-only">Search anime</label>
                     <input
                         id="guestSearchInput"
                         type="text"
@@ -205,7 +202,7 @@
                 </h2>
                 <div
                     id="calendarDaysGrid"
-                    class="grid grid-cols-1 md:grid-cols-7 gap-4 mt-4"
+                    class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7 gap-4 mt-4"
                 >
                     <!-- Days inject here -->
                 </div>
@@ -277,6 +274,7 @@
                         </p>
                     </div>
                     <div class="flex items-center gap-3 w-full sm:w-auto">
+                        <label for="sortSelect" class="sr-only">Sort watchlist</label>
                         <select
                             id="sortSelect"
                             class="bg-darkCard border border-darkBorder text-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none"
@@ -288,6 +286,7 @@
                             <option value="title">Sort: Alphabetical</option>
                             <option value="progress">Sort: Most Behind</option>
                         </select>
+                        <label for="airingFilter" class="sr-only">Filter by airing status</label>
                         <select
                             id="airingFilter"
                             class="bg-darkCard border border-darkBorder text-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none"
@@ -303,10 +302,10 @@
                     id="watchlistEmptyState"
                     class="hidden flex flex-col items-center justify-center py-20 text-center border border-dashed border-darkBorder rounded-3xl mt-6"
                 >
-                    <h3 class="font-extrabold text-sm text-slate-300">
-                        No matches found
+                    <h3 id="watchlistEmptyTitle" class="font-extrabold text-sm text-slate-300">
+                        Your watchlist is empty
                     </h3>
-                    <p class="text-xs text-slate-500 max-w-sm mt-1">
+                    <p id="watchlistEmptyText" class="text-xs text-slate-500 max-w-sm mt-1">
                         Try resetting your filters or search the database to add
                         shows.
                     </p>
@@ -329,12 +328,18 @@
         <div
             id="detailsModal"
             class="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex justify-center items-center p-4 z-50 hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modalTitle"
+            tabindex="-1"
         >
             <div
                 class="bg-darkCard border border-darkBorder rounded-3xl max-w-2xl w-full p-6 relative max-h-[90vh] overflow-y-auto"
             >
                 <button
                     id="closeModalBtn"
+                    type="button"
+                    aria-label="Close anime details"
                     class="absolute top-4 right-4 text-slate-400 hover:text-white font-bold text-sm"
                 >
                     ✕
@@ -361,7 +366,7 @@
                         ></h4>
                         <p
                             id="modalSynopsis"
-                            class="text-xs text-slate-300 mt-4 leading-relaxed line-clamp-4"
+                            class="text-xs text-slate-300 mt-4 leading-relaxed"
                         ></p>
                         <div
                             class="grid grid-cols-2 gap-4 mt-6 text-xs text-slate-400"
@@ -399,12 +404,14 @@
                             <a
                                 id="modalTrailerBtn"
                                 target="_blank"
+                                rel="noopener noreferrer"
                                 class="bg-red-600 hover:bg-red-700 text-white text-xs px-4 py-2.5 rounded-xl font-bold"
                                 >Watch Trailer</a
                             >
                             <a
                                 id="modalMalLink"
                                 target="_blank"
+                                rel="noopener noreferrer"
                                 class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-4 py-2.5 rounded-xl font-bold"
                                 >MyAnimeList Page</a
                             >

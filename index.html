@@ -7,7 +7,7 @@
         <link rel="stylesheet" href="./styles.css" />
     </head>
     <body class="bg-darkBg text-slate-100 min-h-screen">
-        <!-- Redesigned Dual-Option Landing Page -->
+        <!-- Dual-Option Landing Page -->
         <div
             id="loginView"
             class="min-h-screen flex items-center justify-center px-4 py-12 hidden"
@@ -34,46 +34,49 @@
                 <div
                     class="grid grid-cols-1 md:grid-cols-2 gap-8 divide-y md:divide-y-0 md:divide-x divide-darkBorder/60"
                 >
-                    <!-- Option 1: Sync MyAnimeList -->
+                    <!-- Option 1: Sync AniList / Import MAL XML -->
                     <div
                         class="pb-8 md:pb-0 md:pr-8 flex flex-col justify-between"
                     >
                         <div>
                             <span
                                 class="text-[9px] uppercase font-black tracking-wider text-brand-400 bg-brand-500/10 px-2.5 py-1 rounded"
-                                >Linked Profile</span
+                                >Live Sync</span
                             >
                             <h2 class="text-xl font-extrabold text-white mt-3">
-                                Have a MAL account?
+                                Sync your AniList account
                             </h2>
                             <p
                                 class="text-xs text-slate-400 mt-1.5 leading-relaxed font-semibold"
                             >
-                                Enter your MyAnimeList username to instantly
-                                sync your "Currently Watching" list and generate
-                                your calendar.
+                                Enter a public AniList username to sync your
+                                "Watching" list, local broadcast calendar, and
+                                live countdowns automatically.
                             </p>
                         </div>
-                        <form id="malForm" class="mt-6 space-y-3">
-                            <label for="usernameInput" class="sr-only">MyAnimeList username</label>
+                        <form id="anilistForm" class="mt-6 space-y-3">
+                            <label for="usernameInput" class="sr-only">AniList username</label>
                             <input
                                 id="usernameInput"
                                 type="text"
-                                placeholder="MyAnimeList Username"
+                                autocomplete="username"
+                                placeholder="AniList Username"
                                 class="w-full bg-slate-900 border border-darkBorder text-slate-100 rounded-xl px-4 py-3.5 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500"
                                 required
                             />
                             <button
+                                id="anilistSyncBtn"
                                 type="submit"
-                                class="w-full bg-brand-500 hover:bg-brand-600 text-white py-3.5 rounded-xl font-bold transition-all text-xs"
+                                class="w-full bg-brand-500 hover:bg-brand-600 disabled:opacity-60 text-white py-3.5 rounded-xl font-bold transition-all text-xs"
                             >
-                                Sync Account
+                                Sync AniList Account
                             </button>
+                            <p id="loginNotice" class="text-xs text-rose-300 min-h-[1rem]" role="status" aria-live="polite"></p>
                         </form>
                         <div class="mt-6 border-t border-darkBorder pt-5">
-                            <h3 class="text-sm font-bold text-white">Sync blocked? Import your MAL export</h3>
+                            <h3 class="text-sm font-bold text-white">Coming from MyAnimeList?</h3>
                             <p class="mt-1.5 text-xs leading-relaxed text-slate-400">
-                                Export your anime list as XML from MyAnimeList, then import it here. This works even when browser privacy settings block live sync.
+                                Export your list as XML from MyAnimeList and import it here. AniTrack will look up available posters and airing data through AniList.
                             </p>
                             <form id="malImportForm" class="mt-3 space-y-3">
                                 <label for="malImportFile" class="sr-only">MyAnimeList XML export</label>
@@ -87,7 +90,7 @@
                                 <button
                                     type="submit"
                                     class="w-full rounded-xl border border-darkBorder bg-slate-800 py-3 text-xs font-bold text-slate-100 transition-all hover:bg-slate-700"
-                                >Import currently watching list</button>
+                                >Import MAL XML</button>
                                 <p id="malImportNotice" class="text-xs text-amber-200" role="status" aria-live="polite"></p>
                             </form>
                         </div>
@@ -103,14 +106,13 @@
                                 >Standalone</span
                             >
                             <h2 class="text-xl font-extrabold text-white mt-3">
-                                Don't have one?
+                                Use without an account
                             </h2>
                             <p
                                 class="text-xs text-slate-400 mt-1.5 leading-relaxed font-semibold"
                             >
-                                Use Guest Mode to build, search, and track a
-                                fully custom anime dashboard. All progress saves
-                                locally on your browser.
+                                Search anime, track weekly episodes, and keep a
+                                custom watchlist saved locally in your browser.
                             </p>
                         </div>
                         <div class="mt-6">
@@ -142,10 +144,16 @@
                         class="text-xs text-slate-400 font-semibold"
                     ></span>
                     <button
+                        id="refreshSyncBtn"
+                        type="button"
+                        class="text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 px-3.5 py-2 rounded-xl transition-all font-bold border border-darkBorder"
+                    >Refresh</button>
+                    <button
                         id="logoutBtn"
+                        type="button"
                         class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-xl transition-all font-bold ml-auto sm:ml-0"
                     >
-                        Logout
+                        Switch Account
                     </button>
                 </div>
             </header>
@@ -161,7 +169,7 @@
                     id="dashboardRetryBtn"
                     class="hidden shrink-0 whitespace-nowrap rounded-lg bg-amber-500/20 px-3 py-2 font-bold hover:bg-amber-500/30"
                     type="button"
-                >Retry live sync</button>
+                >Retry sync</button>
                 <button
                     id="dashboardGuestBtn"
                     class="hidden shrink-0 whitespace-nowrap rounded-lg bg-slate-700 px-3 py-2 font-bold hover:bg-slate-600"
@@ -187,22 +195,22 @@
                     a show manually below; your watchlist and progress stay in
                     this browser.
                 </p>
-                <div class="mt-4 flex gap-3">
+                <form id="guestSearchForm" class="mt-4 flex gap-3">
                     <label for="guestSearchInput" class="sr-only">Search anime</label>
                     <input
                         id="guestSearchInput"
-                        type="text"
+                        type="search"
                         placeholder="Search online (e.g. Frieren, Chainsaw Man...)"
                         class="flex-1 bg-slate-900 border border-darkBorder text-slate-100 rounded-xl px-4 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500"
                     />
                     <button
                         id="guestSearchBtn"
-                        type="button"
-                        class="bg-brand-500 hover:bg-brand-600 text-white px-5 py-2.5 rounded-xl font-bold text-xs transition-all"
+                        type="submit"
+                        class="bg-brand-500 hover:bg-brand-600 disabled:opacity-60 text-white px-5 py-2.5 rounded-xl font-bold text-xs transition-all"
                     >
                         Search
                     </button>
-                </div>
+                </form>
                 <div
                     id="searchResultsContainer"
                     class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4 hidden"
@@ -389,12 +397,14 @@
                     ✕
                 </button>
                 <div class="flex flex-col md:flex-row gap-6">
-                    <img
-                        id="modalPoster"
-                        class="w-full md:w-48 h-64 object-cover rounded-2xl border border-darkBorder"
-                        src=""
-                        alt="Poster"
-                    />
+                    <div class="w-full md:w-48 h-64 flex-shrink-0">
+                        <img
+                            id="modalPoster"
+                            class="w-full h-full object-cover rounded-2xl border border-darkBorder hidden"
+                            alt=""
+                        />
+                        <div id="modalPosterFallback" class="w-full h-full rounded-2xl border border-darkBorder bg-slate-900 flex items-center justify-center text-xs font-bold text-slate-500">No Poster</div>
+                    </div>
                     <div class="flex-1">
                         <div
                             id="modalStatusBadge"
@@ -457,7 +467,7 @@
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-4 py-2.5 rounded-xl font-bold"
-                                >MyAnimeList Page</a
+                                >AniList Page</a
                             >
                         </div>
                     </div>

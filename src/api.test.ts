@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildBroadcastFromAiringAt,
   fetchWithRetry,
-  fetchUserWatchingListFromJikan,
+  fetchAniListUserList,
+  fetchLiveWeeklySchedule,
+  getReleasedEpisodeCount,
   getNextAiringTimestamp,
   getUpdatedProgress,
   isCompletedAnime,
@@ -47,6 +49,54 @@ describe("watchlist behavior", () => {
     });
     expect(parsed.invalid).toBe(true);
     expect(parseStoredWatchlist("{bad json").invalid).toBe(true);
+  });
+
+  it("accepts negative IDs for AniList-only and custom shows", () => {
+    const parsed = parseStoredWatchlist(
+      JSON.stringify([
+        {
+          mal_id: -101,
+          title: "AniList-only show",
+          title_english: "AniList-only show",
+          image_url: "",
+          status: "Unknown",
+          airing: false,
+          episodes_total: 0,
+          episodes_watched_mal: 0,
+          episodes_watched_local: 0,
+          score: 0,
+          broadcast: null,
+          genres: [],
+          synopsis: "",
+          studio: "Unknown Studio",
+          trailer_url: "",
+          season: "",
+          url: "",
+        },
+      ]),
+    );
+
+    expect(parsed.invalid).toBe(false);
+    expect(parsed.anime[0].mal_id).toBe(-101);
+  });
+
+  it("counts episodes that aired during missed weeks", () => {
+    const now = Date.UTC(2026, 5, 1);
+    const airingAt = Math.floor((now - 2 * 7 * 24 * 60 * 60 * 1000) / 1000);
+
+    expect(
+      getReleasedEpisodeCount(
+        {
+          status: "Currently Airing",
+          airing: true,
+          episodes_total: 12,
+          episodes_watched_local: 3,
+          next_airing_episode: 5,
+          next_airing_at: airingAt,
+        },
+        now,
+      ),
+    ).toBe(7);
   });
 });
 
@@ -99,38 +149,111 @@ describe("airing timestamps", () => {
   });
 });
 
-describe("MyAnimeList pagination and AniList search", () => {
-  it("loads every page of the MAL watchlist", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            data: [{ anime: { mal_id: 1 } }],
-            pagination: { has_next_page: true },
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            data: [{ anime: { mal_id: 2 } }],
-            pagination: { has_next_page: false },
-          }),
-          { status: 200 },
-        ),
-      );
+describe("AniList account and search", () => {
+  it("loads a public AniList user's current list and normalizes its metadata", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: {
+            User: { name: "test-user", avatar: { large: "https://img.test/a.jpg" } },
+            MediaListCollection: {
+              lists: [
+                {
+                  entries: [
+                    {
+                      progress: 5,
+                      score: 8,
+                      media: {
+                        id: 101,
+                        idMal: 42,
+                        status: "RELEASING",
+                        episodes: 12,
+                        averageScore: 85,
+                        title: { romaji: "Test show", english: "Test Show" },
+                        coverImage: { large: "https://img.test/poster.jpg" },
+                        genres: ["Drama"],
+                        studios: { nodes: [{ name: "Studio" }] },
+                        siteUrl: "https://anilist.co/anime/101",
+                        description: "Test description",
+                        nextAiringEpisode: {
+                          airingAt: 1_800_000_000,
+                          episode: 6,
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200 },
+      ),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
-    const list = await fetchUserWatchingListFromJikan("test-user");
+    const account = await fetchAniListUserList("test-user");
 
-    expect(list).toHaveLength(2);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[1][0])).toContain("page=2");
+    expect(account.user).toMatchObject({ name: "test-user" });
+    expect(account.anime[0]).toMatchObject({
+      mal_id: 42,
+      title: "Test Show",
+      episodes_watched_local: 5,
+      score: 8,
+      studio: "Studio",
+      next_airing_episode: 6,
+      status: "Currently Airing",
+    });
+    expect(fetchMock.mock.calls[0][0]).toBe("https://graphql.anilist.co");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).query).toContain(
+      "MediaListCollection",
+    );
   });
 
-  it("omits AniList results without a MAL ID", async () => {
+  it("loads the current AniList airing schedule for guest mode", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            data: {
+              Page: {
+                airingSchedules: [
+                  {
+                    airingAt: 1_800_000_000,
+                    episode: 3,
+                    media: {
+                      id: 200,
+                      idMal: null,
+                      status: "RELEASING",
+                      title: { romaji: "Unlinked airing" },
+                      coverImage: { large: "https://img.test/cover.jpg" },
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    await expect(fetchLiveWeeklySchedule()).resolves.toMatchObject([
+      {
+        mal_id: -200,
+        title: "Unlinked airing",
+        next_airing_episode: 3,
+      },
+    ]);
+  });
+
+  it("keeps AniList results even when they have no linked MAL ID", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -140,6 +263,7 @@ describe("MyAnimeList pagination and AniList search", () => {
               Page: {
                 media: [
                   {
+                    id: 100,
                     idMal: null,
                     title: { romaji: "Unlinked" },
                     coverImage: { large: "" },
@@ -160,6 +284,6 @@ describe("MyAnimeList pagination and AniList search", () => {
 
     const results = await searchAnimeFromAniList("linked");
 
-    expect(results.map((result) => result.mal_id)).toEqual([42]);
+    expect(results.map((result) => result.mal_id)).toEqual([-100, 42]);
   });
 });

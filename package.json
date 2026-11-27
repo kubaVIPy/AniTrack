@@ -1,7 +1,7 @@
 {
   "name": "anitrack",
   "version": "1.0.0",
-  "description": "Live MyAnimeList broadcast tracker with localized schedules and guest watchlists",
+  "description": "Live AniList broadcast tracker with localized schedules and guest watchlists",
   "type": "module",
   "engines": {
     "node": ">=20.19.0"

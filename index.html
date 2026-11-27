@@ -4,8 +4,8 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>AniTrack - Live Anime Tracker</title>
-      <script type="module" crossorigin src="./assets/index-CXhWXrEX.js"></script>
-      <link rel="stylesheet" crossorigin href="./assets/index-C8Xdmy8x.css">
+      <script type="module" crossorigin src="./assets/index-CZVDm2Mb.js"></script>
+      <link rel="stylesheet" crossorigin href="./assets/index-ReceEkw_.css">
     </head>
     <body class="bg-darkBg text-slate-100 min-h-screen">
         <!-- Redesigned Dual-Option Landing Page -->
@@ -71,6 +71,27 @@
                                 Sync Account
                             </button>
                         </form>
+                        <div class="mt-6 border-t border-darkBorder pt-5">
+                            <h3 class="text-sm font-bold text-white">Sync blocked? Import your MAL export</h3>
+                            <p class="mt-1.5 text-xs leading-relaxed text-slate-400">
+                                Export your anime list as XML from MyAnimeList, then import it here. This works even when browser privacy settings block live sync.
+                            </p>
+                            <form id="malImportForm" class="mt-3 space-y-3">
+                                <label for="malImportFile" class="sr-only">MyAnimeList XML export</label>
+                                <input
+                                    id="malImportFile"
+                                    type="file"
+                                    accept=".xml,application/xml,text/xml"
+                                    class="block w-full text-xs text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-2 file:text-xs file:font-bold file:text-slate-100 hover:file:bg-slate-700"
+                                    required
+                                />
+                                <button
+                                    type="submit"
+                                    class="w-full rounded-xl border border-darkBorder bg-slate-800 py-3 text-xs font-bold text-slate-100 transition-all hover:bg-slate-700"
+                                >Import currently watching list</button>
+                                <p id="malImportNotice" class="text-xs text-amber-200" role="status" aria-live="polite"></p>
+                            </form>
+                        </div>
                     </div>
 
                     <!-- Option 2: Guest Mode -->
@@ -132,21 +153,26 @@
 
             <div
                 id="dashboardNotice"
-                class="hidden mt-5 flex items-center justify-between gap-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100"
+                class="hidden mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100"
                 role="status"
                 aria-live="polite"
             >
-                <span id="dashboardNoticeText"></span>
+                <span id="dashboardNoticeText" class="min-w-[12rem] flex-1"></span>
                 <button
                     id="dashboardRetryBtn"
-                    class="hidden shrink-0 rounded-lg bg-amber-500/20 px-3 py-2 font-bold hover:bg-amber-500/30"
+                    class="hidden shrink-0 whitespace-nowrap rounded-lg bg-amber-500/20 px-3 py-2 font-bold hover:bg-amber-500/30"
                     type="button"
-                >Retry</button>
+                >Retry live sync</button>
                 <button
                     id="dashboardGuestBtn"
-                    class="hidden shrink-0 rounded-lg bg-slate-700 px-3 py-2 font-bold hover:bg-slate-600"
+                    class="hidden shrink-0 whitespace-nowrap rounded-lg bg-slate-700 px-3 py-2 font-bold hover:bg-slate-600"
                     type="button"
                 >Use Guest Mode</button>
+                <button
+                    id="dashboardImportBtn"
+                    class="hidden shrink-0 whitespace-nowrap rounded-lg bg-slate-700 px-3 py-2 font-bold hover:bg-slate-600"
+                    type="button"
+                >Import MAL XML</button>
             </div>
 
             <!-- Guest Search & Add Area (Only visible in Guest Mode) -->

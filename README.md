@@ -22,12 +22,6 @@ npm test
 npm run build
 ```
 
-## Troubleshooting (Blank Screen / Not Loading?)
-Because this app fetches live data from Jikan and AniList, **strict adblockers or privacy browsers may block those requests.**
+## Using AniTrack when external APIs are blocked
 
-If your anime isn't loading or your calendar says *"Nothing airing"*:
-1. **Pause your Adblocker** (uBlock Origin, AdBlock Plus, etc.) for this site.
-2. If using **Brave**, **Helium**, or **Firefox Strict Mode**, turn off your Privacy Shields/Tracking Protection for this page.
-3. Refresh the page! 
-
-*(We don't track your data, but privacy extensions often block third-party API requests by default!)*
+AniTrack now opens the dashboard without waiting for third-party services. If Jikan or AniList is blocked or unavailable, saved watchlists and progress remain usable, and Guest Mode lets you add shows manually. Live MyAnimeList sync, schedules, and online search still require access to the Jikan/AniList APIs; a static GitHub Pages site cannot override browser or network blocking.

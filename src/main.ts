@@ -33,6 +33,8 @@ const activeFilters = {
 let activeTimerInterval: ReturnType<typeof setInterval> | null = null;
 let elements: Record<string, HTMLElement | null> = {};
 let previouslyFocusedElement: HTMLElement | null = null;
+let dashboardLoadId = 0;
+let watchlistRevision = 0;
 
 document.addEventListener("DOMContentLoaded", () => {
   cacheDomElements();
@@ -48,11 +50,10 @@ function cacheDomElements() {
     demoBtn: document.getElementById("demoBtn"),
     logoutBtn: document.getElementById("logoutBtn"),
     userProfile: document.getElementById("userProfile"),
-    loadingOverlay: document.getElementById("loadingOverlay"),
-    loadingText: document.getElementById("loadingText"),
     dashboardNotice: document.getElementById("dashboardNotice"),
     dashboardNoticeText: document.getElementById("dashboardNoticeText"),
     dashboardRetryBtn: document.getElementById("dashboardRetryBtn"),
+    dashboardGuestBtn: document.getElementById("dashboardGuestBtn"),
     calendarDaysGrid: document.getElementById("calendarDaysGrid"),
     animeGrid: document.getElementById("animeGrid"),
     watchlistEmptyState: document.getElementById("watchlistEmptyState"),
@@ -85,6 +86,9 @@ function cacheDomElements() {
     guestSearchInput: document.getElementById("guestSearchInput"),
     guestSearchBtn: document.getElementById("guestSearchBtn"),
     searchResultsContainer: document.getElementById("searchResultsContainer"),
+    offlineAnimeTitle: document.getElementById("offlineAnimeTitle"),
+    offlineAnimeEpisodes: document.getElementById("offlineAnimeEpisodes"),
+    offlineAnimeForm: document.getElementById("offlineAnimeForm"),
   };
 }
 
@@ -123,6 +127,7 @@ function initApp() {
   });
 
   elements.logoutBtn?.addEventListener("click", () => {
+    dashboardLoadId += 1;
     removeStoredValue("mal_username");
     removeStoredValue("mal_guest_mode");
 
@@ -201,14 +206,28 @@ function initApp() {
     }
   });
 
+  elements.dashboardGuestBtn?.addEventListener("click", () => {
+    writeStoredValue("mal_guest_mode", "true");
+    removeStoredValue("mal_username");
+    loadGuestDashboard();
+  });
+
   // Wire up Guest Search Handlers
   elements.guestSearchBtn?.addEventListener("click", executeGuestSearch);
+  elements.offlineAnimeForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    addOfflineAnime();
+  });
   elements.guestSearchInput?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") executeGuestSearch();
   });
 }
 
-function setDashboardNotice(message: string, retry = false) {
+function setDashboardNotice(
+  message: string,
+  retry = false,
+  allowGuestMode = false,
+) {
   const notice = elements.dashboardNotice;
   const text = elements.dashboardNoticeText;
   if (!notice || !text) return;
@@ -216,23 +235,13 @@ function setDashboardNotice(message: string, retry = false) {
   text.textContent = message;
   notice.classList.toggle("hidden", !message);
   elements.dashboardRetryBtn?.classList.toggle("hidden", !retry);
+  elements.dashboardGuestBtn?.classList.toggle("hidden", !allowGuestMode);
 }
 
 function closeDetailsModal() {
   elements.detailsModal?.classList.add("hidden");
   previouslyFocusedElement?.focus();
   previouslyFocusedElement = null;
-}
-
-function showLoading(text: string) {
-  if (elements.loadingText && elements.loadingOverlay) {
-    elements.loadingText.textContent = text;
-    elements.loadingOverlay.classList.remove("hidden");
-  }
-}
-
-function hideLoading() {
-  elements.loadingOverlay?.classList.add("hidden");
 }
 
 async function executeGuestSearch() {
@@ -247,7 +256,11 @@ async function executeGuestSearch() {
   currentSearchResults = [];
   container.innerHTML = "";
   container.classList.add("hidden");
-  showLoading(`Searching AniList for "${query}"...`);
+  if (elements.guestSearchBtn) {
+    (elements.guestSearchBtn as HTMLButtonElement).disabled = true;
+    elements.guestSearchBtn.textContent = "Searching...";
+  }
+  setDashboardNotice("Searching AniList...");
   try {
     const results = await searchAnimeFromAniList(query);
     currentSearchResults = results;
@@ -281,199 +294,274 @@ async function executeGuestSearch() {
       });
     }
     container.classList.remove("hidden");
+    setDashboardNotice("");
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Unknown search error.";
-    setDashboardNotice(`Search failed: ${message}`);
+    setDashboardNotice(
+      `Online search is unavailable: ${message} You can still add shows manually below.`,
+    );
   } finally {
-    hideLoading();
+    if (elements.guestSearchBtn) {
+      (elements.guestSearchBtn as HTMLButtonElement).disabled = false;
+      elements.guestSearchBtn.textContent = "Search";
+    }
   }
 }
 
 async function loadUserProfileAndWatchlist(username: string) {
-  setDashboardNotice("");
-  showLoading(`Syncing with MyAnimeList for '${username}'...`);
-  let profileData: any = null;
-  let profileNotice = "";
+  const loadId = ++dashboardLoadId;
+  const cacheKey = getMalWatchlistCacheKey(username);
+  const cached = parseStoredWatchlist(readStoredValue(cacheKey));
+  animeWatchlist = cached.anime;
+
+  writeStoredValue("mal_username", username);
+  renderUserHeader({
+    username,
+    avatar: "",
+    watchingCount: animeWatchlist.length,
+  });
+  elements.loginView?.classList.add("hidden");
+  elements.guestSearchArea?.classList.add("hidden");
+  elements.dashboardView?.classList.remove("hidden");
+  renderWatchlist();
+  startCountdownLoop();
+  setDashboardNotice(
+    cached.invalid
+      ? "Some invalid saved shows were removed. Checking MyAnimeList for updates."
+      : animeWatchlist.length > 0
+        ? "Showing your saved list while checking MyAnimeList for updates."
+        : "Your dashboard is ready. Connecting to MyAnimeList in the background.",
+  );
+
+  void fetchUserProfile(username)
+    .then((profileData) => {
+      if (loadId !== dashboardLoadId) return;
+      renderUserHeader({
+        username: profileData.username || username,
+        avatar: profileData.images?.webp?.image_url || "",
+        watchingCount:
+          profileData.statistics?.anime?.watching || animeWatchlist.length,
+      });
+    })
+    .catch((error) => {
+      console.warn("MyAnimeList profile details are unavailable:", error);
+    });
+
   try {
-    try {
-      profileData = await fetchUserProfile(username);
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Unknown profile error.";
-      profileNotice = `Profile details couldn't load: ${message}`;
-    }
+    const malList = await fetchUserWatchingList(username);
+    if (loadId !== dashboardLoadId) return;
 
-    let malList;
-    try {
-      malList = await fetchUserWatchingList(username);
-    } catch (error: any) {
-      if (error?.code === "TEMPORARY_UNAVAILABLE") {
-        animeWatchlist = [];
-        writeStoredValue("mal_username", username);
-        renderUserHeader({
-          username: profileData?.username || username,
-          avatar: profileData?.images?.webp?.image_url || "",
-          watchingCount: profileData?.statistics?.anime?.watching || 0,
-        });
-        elements.loginView?.classList.add("hidden");
-        elements.guestSearchArea?.classList.add("hidden");
-        elements.dashboardView?.classList.remove("hidden");
-        setDashboardNotice(
-          "MyAnimeList is temporarily unavailable. Your list could not be loaded.",
-          true,
-        );
-        renderWatchlist();
-        startCountdownLoop();
-        return;
-      }
-      throw error;
-    }
+    animeWatchlist = createMalWatchlist(malList);
+    writeStoredValue(cacheKey, JSON.stringify(animeWatchlist));
+    renderUserHeader({
+      username,
+      avatar: "",
+      watchingCount: animeWatchlist.length,
+    });
+    renderWatchlist();
+    setDashboardNotice("");
 
-    showLoading("Generating localized timezone calendars...");
     const anilistScheduleMap = await fetchAniListScheduleMap(
       malList.map((item) => item.anime?.mal_id),
     );
+    if (loadId !== dashboardLoadId) return;
 
-    const enrichedList: any[] = [];
-    malList.forEach((item) => {
+    animeWatchlist = createMalWatchlist(malList, anilistScheduleMap);
+    writeStoredValue(cacheKey, JSON.stringify(animeWatchlist));
+    renderWatchlist();
+  } catch (error: any) {
+    if (loadId !== dashboardLoadId) return;
+    const message =
+      error?.code === "NOT_FOUND"
+        ? `MyAnimeList user "${username}" wasn't found. Check the username and retry.`
+        : "MyAnimeList couldn't be reached. Your dashboard is available offline; retry the sync or switch to Guest Mode.";
+    setDashboardNotice(message, true, true);
+  }
+}
+
+function getMalWatchlistCacheKey(username: string): string {
+  return `mal_watchlist_cache:${username.trim().toLowerCase()}`;
+}
+
+function createMalWatchlist(
+  malList: any[],
+  scheduleMap: Record<number, any> = {},
+): any[] {
+  return malList
+    .filter((item) => item?.anime && Number.isInteger(item.anime.mal_id))
+    .map((item) => {
       const baseAnime = item.anime;
-      const cachedProgress = getLocalProgress(
-        baseAnime.mal_id,
-        item.episodes_watched,
+      const scheduledShow = scheduleMap[baseAnime.mal_id];
+      const status = normalizeAnimeStatus(
+        scheduledShow?.status || baseAnime.status,
+        Boolean(scheduledShow?.broadcast || baseAnime.broadcast),
       );
-      const scheduledShow = anilistScheduleMap[baseAnime.mal_id];
-
-      let broadcast = baseAnime.broadcast || null;
-      let synopsis = baseAnime.synopsis || "";
-      let studioText = "Unknown Studio";
-      let trailerUrl = "";
-      let score = baseAnime.score || item.score || 0;
-      let genres = [];
-      let status = baseAnime.status;
-
-      if (scheduledShow) {
-        broadcast = scheduledShow.broadcast || broadcast;
-        synopsis = scheduledShow.synopsis || synopsis;
-        studioText = resolveStudioName(scheduledShow);
-        trailerUrl = scheduledShow.trailer?.url || "";
-        score = scheduledShow.score || score;
-        genres = scheduledShow.genres || [];
-        status = scheduledShow.status || status;
-      }
-
-      const normalizedStatus = normalizeAnimeStatus(status, Boolean(broadcast));
-
-      enrichedList.push({
+      return {
         mal_id: baseAnime.mal_id,
-        title: baseAnime.title,
+        title: baseAnime.title || `Anime ${baseAnime.mal_id}`,
         title_english: baseAnime.title_english || baseAnime.title,
         image_url:
           baseAnime.images?.webp?.large_image_url ||
           baseAnime.images?.webp?.image_url ||
           "",
-        airing: normalizedStatus === "Currently Airing",
-        status: normalizedStatus,
+        airing: status === "Currently Airing",
+        status,
         episodes_total: baseAnime.episodes || scheduledShow?.episodes || 0,
-        episodes_watched_mal: item.episodes_watched,
-        episodes_watched_local: cachedProgress,
-        score: score,
-        broadcast: broadcast,
-        synopsis: synopsis,
-        studio: studioText,
-        trailer_url: trailerUrl,
-        genres: genres,
+        episodes_watched_mal: item.episodes_watched || 0,
+        episodes_watched_local: getLocalProgress(
+          baseAnime.mal_id,
+          item.episodes_watched || 0,
+        ),
+        score: baseAnime.score || item.score || 0,
+        broadcast: scheduledShow?.broadcast || baseAnime.broadcast || null,
+        synopsis: scheduledShow?.synopsis || baseAnime.synopsis || "",
+        studio: scheduledShow
+          ? resolveStudioName(scheduledShow)
+          : "Unknown Studio",
+        trailer_url: scheduledShow?.trailer?.url || "",
+        genres: scheduledShow?.genres || [],
         season: baseAnime.season
           ? `${baseAnime.season.charAt(0).toUpperCase() + baseAnime.season.slice(1)} ${baseAnime.year || ""}`
           : "TBA",
-        url: baseAnime.url,
+        url: baseAnime.url || "",
         next_airing_episode: scheduledShow?.next_airing_episode || null,
         next_airing_at: scheduledShow?.next_airing_at || null,
-      });
+      };
     });
-
-    animeWatchlist = enrichedList;
-    writeStoredValue("mal_username", username);
-
-    renderUserHeader({
-      username: profileData?.username || username,
-      avatar: profileData?.images?.webp?.image_url || "",
-      watchingCount: enrichedList.length,
-    });
-
-    elements.loginView?.classList.add("hidden");
-    elements.guestSearchArea?.classList.add("hidden");
-    elements.dashboardView?.classList.remove("hidden");
-    setDashboardNotice(profileNotice, Boolean(profileNotice));
-
-    renderWatchlist();
-    startCountdownLoop();
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Unknown loading error.";
-    alert(`Unable to load data: ${message}`);
-  } finally {
-    hideLoading();
-  }
 }
 
 async function loadGuestDashboard() {
-  setDashboardNotice("");
-  showLoading("Loading Guest Watchlist...");
-  let notice = "";
-  try {
-    const savedList = readStoredValue(GUEST_WATCHLIST_KEY);
-    if (savedList !== null) {
-      const parsed = parseStoredWatchlist(savedList);
-      animeWatchlist = parsed.anime;
-      if (parsed.invalid) {
-        writeStoredValue(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist));
-        notice = "Some saved shows were invalid and have been removed.";
-      }
-    } else {
-      try {
-        const rawSchedule = await fetchLiveWeeklySchedule();
-        animeWatchlist = rawSchedule.slice(0, 4);
-        writeStoredValue(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist));
-        if (animeWatchlist.length === 0) {
-          notice = "No live shows were returned. Search to add shows to your list.";
-        }
-      } catch (error) {
-        animeWatchlist = [];
-        const message =
-          error instanceof Error ? error.message : "Unknown schedule error.";
-        notice = `Live schedule unavailable: ${message} Search to add shows instead.`;
-      }
-    }
+  const loadId = ++dashboardLoadId;
+  const startingRevision = watchlistRevision;
+  const savedList = readStoredValue(GUEST_WATCHLIST_KEY);
+  const parsed = parseStoredWatchlist(savedList);
+  animeWatchlist = parsed.anime;
+  if (parsed.invalid) {
+    writeStoredValue(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist));
+  }
 
+  renderUserHeader({
+    username: "Guest Watcher",
+    avatar: "",
+    watchingCount: animeWatchlist.length,
+  });
+  elements.guestSearchArea?.classList.remove("hidden");
+  elements.loginView?.classList.add("hidden");
+  elements.dashboardView?.classList.remove("hidden");
+  renderWatchlist();
+  startCountdownLoop();
+
+  if (parsed.invalid) {
+    setDashboardNotice("Some invalid saved shows were removed.");
+  } else if (savedList !== null) {
+    setDashboardNotice("");
+    return;
+  } else {
+    setDashboardNotice(
+      "Guest Mode is ready. Loading an optional live schedule in the background.",
+    );
+  }
+
+  try {
+    const rawSchedule = await fetchLiveWeeklySchedule();
+    if (
+      loadId !== dashboardLoadId ||
+      savedList !== null ||
+      watchlistRevision !== startingRevision
+    ) {
+      return;
+    }
+    animeWatchlist = rawSchedule.slice(0, 4);
+    writeStoredValue(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist));
     renderUserHeader({
       username: "Guest Watcher",
-      avatar: "https://placehold.co/100x100?text=Guest",
+      avatar: "",
       watchingCount: animeWatchlist.length,
     });
-
-    elements.guestSearchArea?.classList.remove("hidden");
-    elements.loginView?.classList.add("hidden");
-    elements.dashboardView?.classList.remove("hidden");
-    setDashboardNotice(notice, notice.startsWith("Live schedule unavailable"));
-
     renderWatchlist();
-    startCountdownLoop();
+    setDashboardNotice(
+      animeWatchlist.length === 0
+        ? "No live shows were returned. Add shows manually or search online."
+        : "",
+    );
   } catch (error) {
+    if (loadId !== dashboardLoadId) return;
     const message =
-      error instanceof Error ? error.message : "Unknown guest mode error.";
-    setDashboardNotice(`Guest mode couldn't load: ${message}`, true);
-  } finally {
-    hideLoading();
+      error instanceof Error ? error.message : "Unknown schedule error.";
+    setDashboardNotice(
+      `Live schedule unavailable: ${message} You can still add shows manually or try online search.`,
+    );
   }
+}
+
+function addOfflineAnime() {
+  const titleInput = elements.offlineAnimeTitle as HTMLInputElement | null;
+  const episodesInput = elements.offlineAnimeEpisodes as HTMLInputElement | null;
+  const title = titleInput?.value.trim();
+  if (!title) {
+    titleInput?.focus();
+    return;
+  }
+
+  const parsedEpisodes = Number(episodesInput?.value);
+  const episodes = Number.isFinite(parsedEpisodes)
+    ? Math.max(Math.floor(parsedEpisodes), 0)
+    : 0;
+  let malId = Date.now();
+  while (animeWatchlist.some((anime) => anime.mal_id === malId)) {
+    malId += 1;
+  }
+
+  const anime = {
+    mal_id: malId,
+    title,
+    title_english: title,
+    image_url: "",
+    airing: false,
+    status: "Unknown",
+    episodes_total: episodes,
+    episodes_watched_mal: 0,
+    episodes_watched_local: 0,
+    score: 0,
+    broadcast: null,
+    synopsis: "",
+    studio: "Unknown Studio",
+    trailer_url: "",
+    genres: [],
+    season: "Added manually",
+    url: "",
+  };
+  watchlistRevision += 1;
+  animeWatchlist.unshift(anime);
+  const saved = writeStoredValue(
+    GUEST_WATCHLIST_KEY,
+    JSON.stringify(animeWatchlist),
+  );
+  if (titleInput) titleInput.value = "";
+  if (episodesInput) episodesInput.value = "";
+  renderUserHeader({
+    username: "Guest Watcher",
+    avatar: "",
+    watchingCount: animeWatchlist.length,
+  });
+  renderWatchlist();
+  setDashboardNotice(
+    saved
+      ? ""
+      : "This show was added for this session, but browser storage is unavailable.",
+  );
 }
 
 function renderUserHeader({ username, avatar, watchingCount }: any) {
   if (elements.userProfile) {
-    const avatarUrl =
-      getSafeHttpUrl(avatar) || "https://placehold.co/100x100?text=User";
+    const avatarUrl = getSafeHttpUrl(avatar);
     elements.userProfile.innerHTML = `
-            <img class="h-9 w-9 rounded-full ring-2 ring-brand-500 bg-slate-900 object-cover" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(username)} avatar">
+            ${
+              avatarUrl
+                ? `<img class="h-9 w-9 rounded-full ring-2 ring-brand-500 bg-slate-900 object-cover" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(username)} avatar">`
+                : `<div class="h-9 w-9 rounded-full ring-2 ring-brand-500 bg-slate-900 flex items-center justify-center text-xs font-black text-brand-400" aria-hidden="true">${escapeHtml(username.slice(0, 1).toUpperCase())}</div>`
+            }
             <div class="hidden sm:block">
                 <div class="text-sm font-extrabold text-white leading-none">${escapeHtml(username)}</div>
                 <div class="text-[10px] text-slate-400 mt-0.5">${watchingCount} Currently Tracking</div>
@@ -872,6 +960,7 @@ export function incrementProgress(malId: number, totalEpisodes: number) {
       writeStoredValue(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist)) &&
       saved;
   }
+  watchlistRevision += 1;
 
   const textEl = document.getElementById(`progress-text-${malId}`);
   const barEl = document.getElementById(`progress-bar-${malId}`);
@@ -919,6 +1008,7 @@ export function decrementProgress(malId: number, totalEpisodes: number) {
       writeStoredValue(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist)) &&
       saved;
   }
+  watchlistRevision += 1;
 
   const textEl = document.getElementById(`progress-text-${malId}`);
   const barEl = document.getElementById(`progress-bar-${malId}`);
@@ -986,6 +1076,7 @@ export function addSearchedAnimeByIndex(index: number) {
   };
 
   animeWatchlist.unshift(newAnime);
+  watchlistRevision += 1;
   const saved = writeStoredValue(
     GUEST_WATCHLIST_KEY,
     JSON.stringify(animeWatchlist),
@@ -1014,6 +1105,7 @@ export function addSearchedAnimeByIndex(index: number) {
 
 export function removeAnime(malId: number) {
   animeWatchlist = animeWatchlist.filter((a) => a.mal_id !== malId);
+  watchlistRevision += 1;
   const saved = writeStoredValue(
     GUEST_WATCHLIST_KEY,
     JSON.stringify(animeWatchlist),
@@ -1051,7 +1143,7 @@ function showMiniToast(message: string) {
 }
 
 function getSafeHttpUrl(value: unknown): string {
-  if (typeof value !== "string") return "";
+  if (typeof value !== "string" || !value.trim()) return "";
   try {
     const url = new URL(value, window.location.origin);
     return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildBroadcastFromAiringAt,
+  fetchWithRetry,
   fetchUserWatchingListFromJikan,
   getNextAiringTimestamp,
   getUpdatedProgress,
@@ -46,6 +47,30 @@ describe("watchlist behavior", () => {
     });
     expect(parsed.invalid).toBe(true);
     expect(parseStoredWatchlist("{bad json").invalid).toBe(true);
+  });
+});
+
+describe("API timeout handling", () => {
+  it("aborts a stalled request so a blocked API cannot hang forever", async () => {
+    const fetchMock = vi.fn(
+      (_url: RequestInfo | URL, options?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      fetchWithRetry("https://api.example.test/", {
+        retries: 1,
+        timeoutMs: 5,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
   });
 });
 

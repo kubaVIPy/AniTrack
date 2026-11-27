@@ -70,29 +70,35 @@ export async function fetchWithRetry(
     retries?: number;
     retryDelayMs?: number;
     retryStatuses?: number[];
+    timeoutMs?: number;
   } = {},
 ): Promise<Response> {
   const {
     retries = 3,
     retryDelayMs = 1200,
     retryStatuses = [429, 503, 504],
+    timeoutMs = 8000,
   } = options;
   let lastResponse: Response | null = null;
 
   for (let attempt = 1; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let response: Response;
     try {
-      const response = await fetch(url);
-      if (response.ok || !retryStatuses.includes(response.status)) {
-        return response;
-      }
-      lastResponse = response;
-      if (attempt < retries) {
-        await delay(retryDelayMs * attempt);
-      }
+      response = await fetch(url, { signal: controller.signal });
     } catch (error) {
-      if (attempt >= retries) throw error;
+      clearTimeout(timeout);
+      if (attempt >= retries || (error as Error)?.name === "AbortError") {
+        throw error;
+      }
       await delay(retryDelayMs * attempt);
+      continue;
     }
+    clearTimeout(timeout);
+    if (response.ok || !retryStatuses.includes(response.status)) return response;
+    lastResponse = response;
+    if (attempt < retries) await delay(retryDelayMs * attempt);
   }
   if (!lastResponse) throw new Error("Fetch failed completely");
   return lastResponse;
@@ -105,34 +111,41 @@ export async function fetchGraphqlWithRetry(
     retries?: number;
     retryDelayMs?: number;
     retryStatuses?: number[];
+    timeoutMs?: number;
   } = {},
 ): Promise<Response> {
   const {
     retries = 3,
     retryDelayMs = 1200,
     retryStatuses = [429, 503, 504],
+    timeoutMs = 8000,
   } = options;
 
   for (let attempt = 1; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let response: Response;
     try {
-      const response = await fetch(url, {
+      response = await fetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
         },
         body: JSON.stringify(body),
+        signal: controller.signal,
       });
-      if (response.ok || !retryStatuses.includes(response.status)) {
-        return response;
-      }
-      if (attempt < retries) {
-        await delay(retryDelayMs * attempt);
-      }
     } catch (error) {
-      if (attempt >= retries) throw error;
+      clearTimeout(timeout);
+      if (attempt >= retries || (error as Error)?.name === "AbortError") {
+        throw error;
+      }
       await delay(retryDelayMs * attempt);
+      continue;
     }
+    clearTimeout(timeout);
+    if (response.ok || !retryStatuses.includes(response.status)) return response;
+    if (attempt < retries) await delay(retryDelayMs * attempt);
   }
   throw new Error("GraphQL fetch failed");
 }
@@ -464,7 +477,7 @@ export async function fetchUserProfile(username: string) {
   const encodedUsername = encodeURIComponent(username);
   const profileRes = await fetchWithRetry(
     `https://api.jikan.moe/v4/users/${encodedUsername}`,
-    { retries: 2, retryDelayMs: 1000 },
+    { retries: 2, retryDelayMs: 500, timeoutMs: 6000 },
   );
   if (!profileRes.ok) {
     throw new Error(`MyAnimeList profile request failed (${profileRes.status}).`);
@@ -487,7 +500,7 @@ export async function fetchUserWatchingListFromJikan(
     try {
       animeListRes = await fetchWithRetry(
         `https://api.jikan.moe/v4/users/${encodedUsername}/animelist?status=watching&limit=100&page=${page}`,
-        { retries: 3, retryDelayMs: 1500 },
+        { retries: 2, retryDelayMs: 500, timeoutMs: 6000 },
       );
     } catch (cause) {
       const error: any = new Error(
@@ -534,7 +547,7 @@ export async function fetchUserWatchingList(username: string): Promise<any[]> {
 export async function fetchLiveWeeklySchedule(): Promise<any[]> {
   const scheduleRes = await fetchWithRetry(
     "https://api.jikan.moe/v4/schedules?limit=100",
-    { retries: 3, retryDelayMs: 1500 },
+    { retries: 2, retryDelayMs: 500, timeoutMs: 6000 },
   );
   if (!scheduleRes.ok) {
     throw new Error(`Live schedule request failed (${scheduleRes.status}).`);
@@ -586,7 +599,7 @@ export async function searchAnimeFromAniList(query: string): Promise<any[]> {
       query: ANILIST_SEARCH_QUERY,
       variables: { search: query },
     },
-    { retries: 2, retryDelayMs: 1000 },
+    { retries: 2, retryDelayMs: 500, timeoutMs: 6000 },
   );
 
   if (!response.ok) {

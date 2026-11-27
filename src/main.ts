@@ -1,5 +1,4 @@
 import {
-  fetchUserProfile,
   fetchUserWatchingList,
   fetchAniListScheduleMap,
   normalizeAnimeStatus,
@@ -16,12 +15,14 @@ import {
   writeStoredValue,
   removeStoredValue,
   parseStoredWatchlist,
+  parseMalXml,
   isCompletedAnime,
   getUpdatedProgress,
 } from "./api";
 import { DAYS_OF_WEEK } from "./constants";
 
 const GUEST_WATCHLIST_KEY = "guest_watchlist_data";
+const MAL_SYNC_RETRY_COOLDOWN_MS = 15 * 60 * 1000;
 
 let animeWatchlist: any[] = [];
 let currentSearchResults: any[] = [];
@@ -54,6 +55,10 @@ function cacheDomElements() {
     dashboardNoticeText: document.getElementById("dashboardNoticeText"),
     dashboardRetryBtn: document.getElementById("dashboardRetryBtn"),
     dashboardGuestBtn: document.getElementById("dashboardGuestBtn"),
+    dashboardImportBtn: document.getElementById("dashboardImportBtn"),
+    malImportForm: document.getElementById("malImportForm"),
+    malImportFile: document.getElementById("malImportFile"),
+    malImportNotice: document.getElementById("malImportNotice"),
     calendarDaysGrid: document.getElementById("calendarDaysGrid"),
     animeGrid: document.getElementById("animeGrid"),
     watchlistEmptyState: document.getElementById("watchlistEmptyState"),
@@ -118,6 +123,13 @@ function initApp() {
       removeStoredValue("mal_guest_mode");
       loadUserProfileAndWatchlist(inputVal);
     }
+  });
+
+  elements.malImportForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const fileInput = elements.malImportFile as HTMLInputElement | null;
+    const file = fileInput?.files?.[0];
+    if (file) void importMalXml(file);
   });
 
   elements.demoBtn?.addEventListener("click", () => {
@@ -200,7 +212,7 @@ function initApp() {
   elements.dashboardRetryBtn?.addEventListener("click", () => {
     const username = readStoredValue("mal_username");
     if (username) {
-      loadUserProfileAndWatchlist(username);
+      loadUserProfileAndWatchlist(username, true);
     } else {
       loadGuestDashboard();
     }
@@ -210,6 +222,17 @@ function initApp() {
     writeStoredValue("mal_guest_mode", "true");
     removeStoredValue("mal_username");
     loadGuestDashboard();
+  });
+
+  elements.dashboardImportBtn?.addEventListener("click", () => {
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = ".xml,application/xml,text/xml";
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files?.[0];
+      if (file) void importMalXml(file);
+    });
+    fileInput.click();
   });
 
   // Wire up Guest Search Handlers
@@ -227,6 +250,7 @@ function setDashboardNotice(
   message: string,
   retry = false,
   allowGuestMode = false,
+  allowImport = false,
 ) {
   const notice = elements.dashboardNotice;
   const text = elements.dashboardNoticeText;
@@ -236,6 +260,56 @@ function setDashboardNotice(
   notice.classList.toggle("hidden", !message);
   elements.dashboardRetryBtn?.classList.toggle("hidden", !retry);
   elements.dashboardGuestBtn?.classList.toggle("hidden", !allowGuestMode);
+  elements.dashboardImportBtn?.classList.toggle("hidden", !allowImport);
+}
+
+function setMalImportNotice(message: string) {
+  if (elements.malImportNotice) {
+    elements.malImportNotice.textContent = message;
+  }
+}
+
+async function importMalXml(file: File) {
+  try {
+    const imported = parseMalXml(await file.text());
+    const username =
+      imported.username ||
+      (elements.usernameInput as HTMLInputElement | null)?.value.trim() ||
+      "Imported MAL list";
+    dashboardLoadId += 1;
+    animeWatchlist = createMalWatchlist(imported.anime);
+    writeStoredValue("mal_username", username);
+    writeStoredValue(
+      getMalSyncFailureKey(username),
+      String(Date.now()),
+    );
+    removeStoredValue("mal_guest_mode");
+    renderUserHeader({
+      username,
+      avatar: "",
+      watchingCount: animeWatchlist.length,
+    });
+    elements.loginView?.classList.add("hidden");
+    elements.guestSearchArea?.classList.add("hidden");
+    elements.dashboardView?.classList.remove("hidden");
+    const cacheSaved = writeStoredValue(
+      getMalWatchlistCacheKey(username),
+      JSON.stringify(animeWatchlist),
+    );
+    setMalImportNotice("");
+    setDashboardNotice(
+      cacheSaved
+        ? "Imported your currently watching list from MAL. Live updates will sync when MyAnimeList is reachable."
+        : "Imported your MAL list for this session, but browser storage is unavailable so it won't persist after reload.",
+      false,
+    );
+    renderWatchlist();
+    startCountdownLoop();
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "The MAL export couldn't be read.";
+    setMalImportNotice(message);
+  }
 }
 
 function closeDetailsModal() {
@@ -309,7 +383,10 @@ async function executeGuestSearch() {
   }
 }
 
-async function loadUserProfileAndWatchlist(username: string) {
+async function loadUserProfileAndWatchlist(
+  username: string,
+  forceSync = false,
+) {
   const loadId = ++dashboardLoadId;
   const cacheKey = getMalWatchlistCacheKey(username);
   const cached = parseStoredWatchlist(readStoredValue(cacheKey));
@@ -326,6 +403,24 @@ async function loadUserProfileAndWatchlist(username: string) {
   elements.dashboardView?.classList.remove("hidden");
   renderWatchlist();
   startCountdownLoop();
+
+  const failureTimestamp = Number(
+    readStoredValue(getMalSyncFailureKey(username)),
+  );
+  const failureIsRecent =
+    Number.isFinite(failureTimestamp) &&
+    failureTimestamp > 0 &&
+    Date.now() - failureTimestamp < MAL_SYNC_RETRY_COOLDOWN_MS;
+  if (failureIsRecent && !forceSync) {
+    setDashboardNotice(
+      "Live MAL sync recently failed. Showing your saved list; retry it or import a fresh XML export.",
+      true,
+      false,
+      true,
+    );
+    return;
+  }
+
   setDashboardNotice(
     cached.invalid
       ? "Some invalid saved shows were removed. Checking MyAnimeList for updates."
@@ -334,24 +429,11 @@ async function loadUserProfileAndWatchlist(username: string) {
         : "Your dashboard is ready. Connecting to MyAnimeList in the background.",
   );
 
-  void fetchUserProfile(username)
-    .then((profileData) => {
-      if (loadId !== dashboardLoadId) return;
-      renderUserHeader({
-        username: profileData.username || username,
-        avatar: profileData.images?.webp?.image_url || "",
-        watchingCount:
-          profileData.statistics?.anime?.watching || animeWatchlist.length,
-      });
-    })
-    .catch((error) => {
-      console.warn("MyAnimeList profile details are unavailable:", error);
-    });
-
   try {
     const malList = await fetchUserWatchingList(username);
     if (loadId !== dashboardLoadId) return;
 
+    removeStoredValue(getMalSyncFailureKey(username));
     animeWatchlist = createMalWatchlist(malList);
     writeStoredValue(cacheKey, JSON.stringify(animeWatchlist));
     renderUserHeader({
@@ -375,13 +457,18 @@ async function loadUserProfileAndWatchlist(username: string) {
     const message =
       error?.code === "NOT_FOUND"
         ? `MyAnimeList user "${username}" wasn't found. Check the username and retry.`
-        : "MyAnimeList couldn't be reached. Your dashboard is available offline; retry the sync or switch to Guest Mode.";
-    setDashboardNotice(message, true, true);
+        : "Live MAL sync failed. This can happen when browser privacy settings or a network block the Jikan API. Your saved list remains available; retry after allowing access or import an XML export.";
+    writeStoredValue(getMalSyncFailureKey(username), String(Date.now()));
+    setDashboardNotice(message, true, true, true);
   }
 }
 
 function getMalWatchlistCacheKey(username: string): string {
   return `mal_watchlist_cache:${username.trim().toLowerCase()}`;
+}
+
+function getMalSyncFailureKey(username: string): string {
+  return `mal_sync_failure:${username.trim().toLowerCase()}`;
 }
 
 function createMalWatchlist(

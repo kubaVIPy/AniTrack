@@ -83,13 +83,22 @@ export async function fetchWithRetry(
 
   for (let attempt = 1; attempt <= retries; attempt++) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const timeout = setTimeout(
+      () =>
+        controller.abort(
+          new DOMException(
+            `Request timed out after ${timeoutMs} ms.`,
+            "TimeoutError",
+          ),
+        ),
+      timeoutMs,
+    );
     let response: Response;
     try {
       response = await fetch(url, { signal: controller.signal });
     } catch (error) {
       clearTimeout(timeout);
-      if (attempt >= retries || (error as Error)?.name === "AbortError") {
+      if (attempt >= retries || controller.signal.aborted) {
         throw error;
       }
       await delay(retryDelayMs * attempt);
@@ -123,7 +132,16 @@ export async function fetchGraphqlWithRetry(
 
   for (let attempt = 1; attempt <= retries; attempt++) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const timeout = setTimeout(
+      () =>
+        controller.abort(
+          new DOMException(
+            `Request timed out after ${timeoutMs} ms.`,
+            "TimeoutError",
+          ),
+        ),
+      timeoutMs,
+    );
     let response: Response;
     try {
       response = await fetch(url, {
@@ -137,7 +155,7 @@ export async function fetchGraphqlWithRetry(
       });
     } catch (error) {
       clearTimeout(timeout);
-      if (attempt >= retries || (error as Error)?.name === "AbortError") {
+      if (attempt >= retries || controller.signal.aborted) {
         throw error;
       }
       await delay(retryDelayMs * attempt);
@@ -473,20 +491,60 @@ export function getJstOccurrenceUtc(
   );
 }
 
-export async function fetchUserProfile(username: string) {
-  const encodedUsername = encodeURIComponent(username);
-  const profileRes = await fetchWithRetry(
-    `https://api.jikan.moe/v4/users/${encodedUsername}`,
-    { retries: 2, retryDelayMs: 500, timeoutMs: 6000 },
-  );
-  if (!profileRes.ok) {
-    throw new Error(`MyAnimeList profile request failed (${profileRes.status}).`);
+export function parseMalXml(xml: string): {
+  username: string;
+  anime: any[];
+} {
+  const document = new DOMParser().parseFromString(xml, "application/xml");
+  if (document.querySelector("parsererror")) {
+    throw new Error("The selected file isn't valid MyAnimeList XML.");
   }
-  const profileJson = await profileRes.json();
-  if (!profileJson?.data) {
-    throw new Error("MyAnimeList returned an invalid profile response.");
+
+  const readText = (parent: Document | Element, tagName: string) =>
+    parent.getElementsByTagName(tagName)[0]?.textContent?.trim() || "";
+  const username = readText(document, "user_name");
+  const anime = Array.from(document.getElementsByTagName("anime"))
+    .filter((entry) => readText(entry, "my_status") === "1")
+    .flatMap((entry) => {
+      const malId = Number(readText(entry, "series_animedb_id"));
+      const title = readText(entry, "series_title");
+      if (!Number.isInteger(malId) || malId <= 0 || !title) return [];
+
+      const episodeCount = Number(readText(entry, "series_episodes"));
+      const episodesWatched = Number(readText(entry, "my_watched_episodes"));
+      const score = Number(readText(entry, "my_score"));
+
+      return [
+        {
+          anime: {
+            mal_id: malId,
+            title,
+            title_english: title,
+            images: { webp: { image_url: "" } },
+            status: "Unknown",
+            episodes:
+              Number.isInteger(episodeCount) && episodeCount > 0
+                ? episodeCount
+                : 0,
+            score: Number.isFinite(score) && score >= 0 ? score : 0,
+            url: `https://myanimelist.net/anime/${malId}`,
+          },
+          episodes_watched:
+            Number.isInteger(episodesWatched) && episodesWatched >= 0
+              ? episodesWatched
+              : 0,
+          score: Number.isFinite(score) && score >= 0 ? score : 0,
+        },
+      ];
+    });
+
+  if (anime.length === 0) {
+    throw new Error(
+      "No valid Currently Watching entries were found in this MAL export.",
+    );
   }
-  return profileJson.data;
+
+  return { username, anime };
 }
 
 export async function fetchUserWatchingListFromJikan(
@@ -500,7 +558,7 @@ export async function fetchUserWatchingListFromJikan(
     try {
       animeListRes = await fetchWithRetry(
         `https://api.jikan.moe/v4/users/${encodedUsername}/animelist?status=watching&limit=100&page=${page}`,
-        { retries: 2, retryDelayMs: 500, timeoutMs: 6000 },
+        { retries: 1, retryDelayMs: 500, timeoutMs: 6000 },
       );
     } catch (cause) {
       const error: any = new Error(

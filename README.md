@@ -24,4 +24,4 @@ npm run build
 
 ## Using AniTrack when external APIs are blocked
 
-AniTrack now opens the dashboard without waiting for third-party services. If Jikan or AniList is blocked or unavailable, saved watchlists and progress remain usable, and Guest Mode lets you add shows manually. Live MyAnimeList sync, schedules, and online search still require access to the Jikan/AniList APIs; a static GitHub Pages site cannot override browser or network blocking.
+AniTrack opens the dashboard without waiting for third-party services. If Jikan or AniList is blocked or unavailable, saved watchlists and progress remain usable, and Guest Mode lets you add shows manually. You can also import the Currently Watching entries from a MyAnimeList XML export when live MAL sync is blocked. Live sync, schedules, and online search still require access to the Jikan/AniList APIs; a static GitHub Pages site cannot override browser or network blocking.

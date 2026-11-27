@@ -57,7 +57,7 @@ describe("API timeout handling", () => {
         new Promise<Response>((_resolve, reject) => {
           options?.signal?.addEventListener(
             "abort",
-            () => reject(new DOMException("Aborted", "AbortError")),
+            () => reject(options.signal?.reason),
             { once: true },
           );
         }),
@@ -69,7 +69,7 @@ describe("API timeout handling", () => {
         retries: 1,
         timeoutMs: 5,
       }),
-    ).rejects.toMatchObject({ name: "AbortError" });
+    ).rejects.toMatchObject({ name: "TimeoutError" });
     expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
   });
 });

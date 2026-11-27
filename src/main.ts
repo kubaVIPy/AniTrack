@@ -12,6 +12,12 @@ import {
   getLocalAiringDay,
   getLocalAiringTime,
   escapeHtml,
+  readStoredValue,
+  writeStoredValue,
+  removeStoredValue,
+  parseStoredWatchlist,
+  isCompletedAnime,
+  getUpdatedProgress,
 } from "./api";
 import { DAYS_OF_WEEK } from "./constants";
 
@@ -25,8 +31,8 @@ const activeFilters = {
   airingStatus: "all",
 };
 let activeTimerInterval: ReturnType<typeof setInterval> | null = null;
-let watchlistLoadNotice = "";
 let elements: Record<string, HTMLElement | null> = {};
+let previouslyFocusedElement: HTMLElement | null = null;
 
 document.addEventListener("DOMContentLoaded", () => {
   cacheDomElements();
@@ -44,9 +50,14 @@ function cacheDomElements() {
     userProfile: document.getElementById("userProfile"),
     loadingOverlay: document.getElementById("loadingOverlay"),
     loadingText: document.getElementById("loadingText"),
+    dashboardNotice: document.getElementById("dashboardNotice"),
+    dashboardNoticeText: document.getElementById("dashboardNoticeText"),
+    dashboardRetryBtn: document.getElementById("dashboardRetryBtn"),
     calendarDaysGrid: document.getElementById("calendarDaysGrid"),
     animeGrid: document.getElementById("animeGrid"),
     watchlistEmptyState: document.getElementById("watchlistEmptyState"),
+    watchlistEmptyTitle: document.getElementById("watchlistEmptyTitle"),
+    watchlistEmptyText: document.getElementById("watchlistEmptyText"),
     totalAnimeCount: document.getElementById("totalAnimeCount"),
     totalBehindCount: document.getElementById("totalBehindCount"),
     currentTimeZone: document.getElementById("currentTimeZone"),
@@ -83,8 +94,8 @@ function initApp() {
     elements.currentTimeZone.textContent = `🌐 ${timezoneStr}`;
   }
 
-  const savedUsername = localStorage.getItem("mal_username");
-  const guestMode = localStorage.getItem("mal_guest_mode") === "true";
+  const savedUsername = readStoredValue("mal_username");
+  const guestMode = readStoredValue("mal_guest_mode") === "true";
 
   if (savedUsername) {
     loadUserProfileAndWatchlist(savedUsername);
@@ -100,23 +111,24 @@ function initApp() {
       elements.usernameInput as HTMLInputElement | null
     )?.value.trim();
     if (inputVal) {
-      localStorage.removeItem("mal_guest_mode");
+      removeStoredValue("mal_guest_mode");
       loadUserProfileAndWatchlist(inputVal);
     }
   });
 
   elements.demoBtn?.addEventListener("click", () => {
-    localStorage.setItem("mal_guest_mode", "true");
-    localStorage.removeItem("mal_username");
+    writeStoredValue("mal_guest_mode", "true");
+    removeStoredValue("mal_username");
     loadGuestDashboard();
   });
 
   elements.logoutBtn?.addEventListener("click", () => {
-    localStorage.removeItem("mal_username");
-    localStorage.removeItem("mal_guest_mode");
+    removeStoredValue("mal_username");
+    removeStoredValue("mal_guest_mode");
 
     elements.dashboardView?.classList.add("hidden");
     elements.guestSearchArea?.classList.add("hidden");
+    elements.dashboardNotice?.classList.add("hidden");
     elements.loginView?.classList.remove("hidden");
 
     if (activeTimerInterval) clearInterval(activeTimerInterval);
@@ -124,7 +136,7 @@ function initApp() {
   });
 
   elements.closeModalBtn?.addEventListener("click", () => {
-    elements.detailsModal?.classList.add("hidden");
+    closeDetailsModal();
   });
 
   // Safely narrow elements.detailsModal using local const
@@ -132,10 +144,43 @@ function initApp() {
   if (detailsModal) {
     detailsModal.addEventListener("click", (e) => {
       if (e.target === detailsModal) {
-        detailsModal.classList.add("hidden");
+        closeDetailsModal();
       }
     });
   }
+
+  document.addEventListener("keydown", (event) => {
+    if (elements.detailsModal?.classList.contains("hidden")) return;
+    if (event.key === "Escape") {
+      closeDetailsModal();
+      return;
+    }
+    if (event.key !== "Tab" || !elements.detailsModal) return;
+
+    const focusable = Array.from(
+      elements.detailsModal.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => element.getClientRects().length > 0);
+    if (focusable.length === 0) {
+      event.preventDefault();
+      elements.detailsModal.focus();
+      return;
+    }
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!elements.detailsModal.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus();
+    } else if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
 
   elements.sortSelect?.addEventListener("change", (e) => {
     activeFilters.sort = (e.target as HTMLSelectElement).value;
@@ -147,11 +192,36 @@ function initApp() {
     renderWatchlist();
   });
 
+  elements.dashboardRetryBtn?.addEventListener("click", () => {
+    const username = readStoredValue("mal_username");
+    if (username) {
+      loadUserProfileAndWatchlist(username);
+    } else {
+      loadGuestDashboard();
+    }
+  });
+
   // Wire up Guest Search Handlers
   elements.guestSearchBtn?.addEventListener("click", executeGuestSearch);
   elements.guestSearchInput?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") executeGuestSearch();
   });
+}
+
+function setDashboardNotice(message: string, retry = false) {
+  const notice = elements.dashboardNotice;
+  const text = elements.dashboardNoticeText;
+  if (!notice || !text) return;
+
+  text.textContent = message;
+  notice.classList.toggle("hidden", !message);
+  elements.dashboardRetryBtn?.classList.toggle("hidden", !retry);
+}
+
+function closeDetailsModal() {
+  elements.detailsModal?.classList.add("hidden");
+  previouslyFocusedElement?.focus();
+  previouslyFocusedElement = null;
 }
 
 function showLoading(text: string) {
@@ -173,6 +243,10 @@ async function executeGuestSearch() {
   const query = queryInput.value.trim();
   if (!query) return;
 
+  setDashboardNotice("");
+  currentSearchResults = [];
+  container.innerHTML = "";
+  container.classList.add("hidden");
   showLoading(`Searching AniList for "${query}"...`);
   try {
     const results = await searchAnimeFromAniList(query);
@@ -193,12 +267,6 @@ async function executeGuestSearch() {
           show.images?.webp?.image_url ||
           "";
 
-        const escapedTitle = escapeHtml(show.title).replace(/'/g, "\\'");
-        const escapedStudio = escapeHtml(resolveStudioName(show)).replace(
-          /'/g,
-          "\\'",
-        );
-
         row.innerHTML = `
                     <div class="flex items-center gap-3 min-w-0">
                         <img src="${escapeHtml(poster)}" class="w-8 h-11 object-cover rounded pointer-events-none" alt="Cover">
@@ -207,45 +275,59 @@ async function executeGuestSearch() {
                             <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(show.status)} · ${show.episodes || "Unknown"} ep</div>
                         </div>
                     </div>
-                    <button onclick="addSearchedAnimeByIndex(${index})" class="bg-brand-500 hover:bg-brand-600 px-3.5 py-1.5 rounded-lg text-[10px] font-black transition-all flex-shrink-0 text-white">Add</button>
+                    <button type="button" aria-label="Add ${escapeHtml(showTitle)} to watchlist" onclick="addSearchedAnimeByIndex(${index})" class="bg-brand-500 hover:bg-brand-600 px-3.5 py-1.5 rounded-lg text-[10px] font-black transition-all flex-shrink-0 text-white">Add</button>
                 `;
         container.appendChild(row);
       });
     }
     container.classList.remove("hidden");
-  } catch (e: any) {
-    alert(`Search Error: ${e.message}`);
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Unknown search error.";
+    setDashboardNotice(`Search failed: ${message}`);
   } finally {
     hideLoading();
   }
 }
 
 async function loadUserProfileAndWatchlist(username: string) {
+  setDashboardNotice("");
   showLoading(`Syncing with MyAnimeList for '${username}'...`);
+  let profileData: any = null;
+  let profileNotice = "";
   try {
-    const profileData = await fetchUserProfile(username);
-    renderUserHeader({
-      username: profileData.username || username,
-      avatar: profileData.images?.webp?.image_url || "",
-      watchingCount: profileData.statistics?.anime?.watching || 0,
-    });
+    try {
+      profileData = await fetchUserProfile(username);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unknown profile error.";
+      profileNotice = `Profile details couldn't load: ${message}`;
+    }
 
     let malList;
     try {
       malList = await fetchUserWatchingList(username);
-      watchlistLoadNotice = "";
-    } catch (err: any) {
-      if (err?.code === "TEMPORARY_UNAVAILABLE") {
+    } catch (error: any) {
+      if (error?.code === "TEMPORARY_UNAVAILABLE") {
         animeWatchlist = [];
-        watchlistLoadNotice = err.message;
-        localStorage.setItem("mal_username", username);
+        writeStoredValue("mal_username", username);
+        renderUserHeader({
+          username: profileData?.username || username,
+          avatar: profileData?.images?.webp?.image_url || "",
+          watchingCount: profileData?.statistics?.anime?.watching || 0,
+        });
         elements.loginView?.classList.add("hidden");
+        elements.guestSearchArea?.classList.add("hidden");
         elements.dashboardView?.classList.remove("hidden");
+        setDashboardNotice(
+          "MyAnimeList is temporarily unavailable. Your list could not be loaded.",
+          true,
+        );
         renderWatchlist();
         startCountdownLoop();
         return;
       }
-      throw err;
+      throw error;
     }
 
     showLoading("Generating localized timezone calendars...");
@@ -311,37 +393,57 @@ async function loadUserProfileAndWatchlist(username: string) {
     });
 
     animeWatchlist = enrichedList;
-    localStorage.setItem("mal_username", username);
+    writeStoredValue("mal_username", username);
 
     renderUserHeader({
-      username: profileData.username || username,
-      avatar: profileData.images?.webp?.image_url || "",
+      username: profileData?.username || username,
+      avatar: profileData?.images?.webp?.image_url || "",
       watchingCount: enrichedList.length,
     });
 
     elements.loginView?.classList.add("hidden");
     elements.guestSearchArea?.classList.add("hidden");
     elements.dashboardView?.classList.remove("hidden");
+    setDashboardNotice(profileNotice, Boolean(profileNotice));
 
     renderWatchlist();
     startCountdownLoop();
-  } catch (err: any) {
-    alert(`Unable to load data: ${err.message}`);
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Unknown loading error.";
+    alert(`Unable to load data: ${message}`);
   } finally {
     hideLoading();
   }
 }
 
 async function loadGuestDashboard() {
+  setDashboardNotice("");
   showLoading("Loading Guest Watchlist...");
+  let notice = "";
   try {
-    const savedList = localStorage.getItem(GUEST_WATCHLIST_KEY);
-    if (savedList) {
-      animeWatchlist = JSON.parse(savedList);
+    const savedList = readStoredValue(GUEST_WATCHLIST_KEY);
+    if (savedList !== null) {
+      const parsed = parseStoredWatchlist(savedList);
+      animeWatchlist = parsed.anime;
+      if (parsed.invalid) {
+        writeStoredValue(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist));
+        notice = "Some saved shows were invalid and have been removed.";
+      }
     } else {
-      const rawSchedule = await fetchLiveWeeklySchedule();
-      animeWatchlist = rawSchedule.slice(0, 4);
-      localStorage.setItem(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist));
+      try {
+        const rawSchedule = await fetchLiveWeeklySchedule();
+        animeWatchlist = rawSchedule.slice(0, 4);
+        writeStoredValue(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist));
+        if (animeWatchlist.length === 0) {
+          notice = "No live shows were returned. Search to add shows to your list.";
+        }
+      } catch (error) {
+        animeWatchlist = [];
+        const message =
+          error instanceof Error ? error.message : "Unknown schedule error.";
+        notice = `Live schedule unavailable: ${message} Search to add shows instead.`;
+      }
     }
 
     renderUserHeader({
@@ -353,11 +455,14 @@ async function loadGuestDashboard() {
     elements.guestSearchArea?.classList.remove("hidden");
     elements.loginView?.classList.add("hidden");
     elements.dashboardView?.classList.remove("hidden");
+    setDashboardNotice(notice, notice.startsWith("Live schedule unavailable"));
 
     renderWatchlist();
     startCountdownLoop();
-  } catch (err: any) {
-    alert(`Critical Loading Error: ${err.message}`);
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Unknown guest mode error.";
+    setDashboardNotice(`Guest mode couldn't load: ${message}`, true);
   } finally {
     hideLoading();
   }
@@ -365,8 +470,10 @@ async function loadGuestDashboard() {
 
 function renderUserHeader({ username, avatar, watchingCount }: any) {
   if (elements.userProfile) {
+    const avatarUrl =
+      getSafeHttpUrl(avatar) || "https://placehold.co/100x100?text=User";
     elements.userProfile.innerHTML = `
-            <img class="h-9 w-9 rounded-full ring-2 ring-brand-500 bg-slate-900 object-cover" src="${escapeHtml(avatar)}" alt="Avatar">
+            <img class="h-9 w-9 rounded-full ring-2 ring-brand-500 bg-slate-900 object-cover" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(username)} avatar">
             <div class="hidden sm:block">
                 <div class="text-sm font-extrabold text-white leading-none">${escapeHtml(username)}</div>
                 <div class="text-[10px] text-slate-400 mt-0.5">${watchingCount} Currently Tracking</div>
@@ -383,9 +490,10 @@ function getReleasedEpisodes(anime: any): number {
     0,
   );
 
-  if (!anime.airing) {
+  if (isCompletedAnime(anime.status)) {
     return totalEpisodes > 0 ? totalEpisodes : watchedFallback;
   }
+  if (!anime.airing) return watchedFallback;
 
   const nextEpisodeNumber = Number(anime.next_airing_episode) || 0;
   if (nextEpisodeNumber > 0) {
@@ -431,7 +539,7 @@ function updateGuestStats() {
   const statsBar = document.getElementById("guestStatsBar");
   if (!statsBar) return;
 
-  const isGuest = localStorage.getItem("mal_guest_mode") === "true";
+  const isGuest = readStoredValue("mal_guest_mode") === "true";
   if (!isGuest) {
     statsBar.classList.add("hidden");
     return;
@@ -488,7 +596,7 @@ function renderCalendar() {
       airingTodayAnime.forEach((anime) => {
         const localTimeStr = getLocalAiringTime(anime.broadcast);
         animeRowsHtml += `
-                    <button onclick="openAnimeDetails(${anime.mal_id})" class="w-full text-left p-2 rounded-xl bg-darkBg/60 border border-darkBorder hover:border-brand-500 hover:bg-brand-500/5 transition-all flex items-center gap-2 mt-2 group">
+                    <button type="button" aria-label="Open details for ${escapeHtml(anime.title)}" onclick="openAnimeDetails(${anime.mal_id})" class="w-full text-left p-2 rounded-xl bg-darkBg/60 border border-darkBorder hover:border-brand-500 hover:bg-brand-500/5 transition-all flex items-center gap-2 mt-2 group">
                         <img src="${escapeHtml(anime.image_url)}" class="w-7 h-9 rounded object-cover flex-shrink-0" alt="Cover">
                         <div class="min-w-0">
                             <div class="text-[11px] font-bold text-slate-200 truncate leading-snug group-hover:text-brand-400 transition-colors">
@@ -527,7 +635,7 @@ function renderWatchlist() {
   if (activeFilters.airingStatus === "airing") {
     filteredList = filteredList.filter((a) => a.airing);
   } else if (activeFilters.airingStatus === "finished") {
-    filteredList = filteredList.filter((a) => !a.airing);
+    filteredList = filteredList.filter((a) => isCompletedAnime(a.status));
   }
 
   if (activeFilters.sort === "countdown") {
@@ -560,6 +668,17 @@ function renderWatchlist() {
 
   if (filteredList.length === 0) {
     animeGrid.innerHTML = "";
+    const isFilteredEmpty = animeWatchlist.length > 0;
+    if (elements.watchlistEmptyTitle) {
+      elements.watchlistEmptyTitle.textContent = isFilteredEmpty
+        ? "No matches found"
+        : "Your watchlist is empty";
+    }
+    if (elements.watchlistEmptyText) {
+      elements.watchlistEmptyText.textContent = isFilteredEmpty
+        ? "Try resetting your filters or search the database to add shows."
+        : "Search the database to add shows to your watchlist.";
+    }
     elements.watchlistEmptyState?.classList.remove("hidden");
     return;
   }
@@ -567,7 +686,7 @@ function renderWatchlist() {
   elements.watchlistEmptyState?.classList.add("hidden");
   animeGrid.innerHTML = "";
 
-  const isGuestMode = localStorage.getItem("mal_guest_mode") === "true";
+  const isGuestMode = readStoredValue("mal_guest_mode") === "true";
 
   filteredList.forEach((anime) => {
     const card = document.createElement("div");
@@ -623,7 +742,7 @@ function renderWatchlist() {
     }
 
     const removeButtonHtml = isGuestMode
-      ? `<button onclick="removeAnime(${anime.mal_id})" class="absolute top-3 right-3 p-2 bg-slate-950/80 hover:bg-rose-600 hover:text-white text-rose-400 rounded-md transition-all z-10" title="Remove from Watchlist">
+      ? `      <button type="button" aria-label="Remove ${escapeHtml(anime.title)} from watchlist" onclick="removeAnime(${anime.mal_id})" class="absolute top-3 right-3 p-2 bg-slate-950/80 hover:bg-rose-600 hover:text-white text-rose-400 rounded-md transition-all z-10" title="Remove from Watchlist">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor" class="w-3.5 h-3.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
                 </svg>
@@ -639,10 +758,10 @@ function renderWatchlist() {
                         Watched: <span id="progress-text-${anime.mal_id}" class="text-white font-extrabold">${watched}</span> / ${totalText}
                     </div>
                     <div class="flex gap-1.5">
-                        <button onclick="decrementProgress(${anime.mal_id}, ${total})" class="w-8 h-8 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 rounded-lg font-black text-xs transition-all flex items-center justify-center shadow-md" title="Decrease Progress">
+                        <button type="button" aria-label="Decrease ${escapeHtml(anime.title)} progress" onclick="decrementProgress(${anime.mal_id}, ${total})" class="w-8 h-8 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 rounded-lg font-black text-xs transition-all flex items-center justify-center shadow-md" title="Decrease Progress">
                             <span>-1</span>
                         </button>
-                        <button onclick="incrementProgress(${anime.mal_id}, ${total})" class="w-8 h-8 bg-brand-500 hover:bg-brand-600 active:scale-95 text-white rounded-lg font-black text-xs transition-all flex items-center justify-center shadow-md shadow-brand-500/10" title="Increase Progress">
+                        <button type="button" ${total > 0 && watched >= total ? "disabled" : ""} aria-label="Increase ${escapeHtml(anime.title)} progress" onclick="incrementProgress(${anime.mal_id}, ${total})" class="w-8 h-8 bg-brand-500 hover:bg-brand-600 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg font-black text-xs transition-all flex items-center justify-center shadow-md shadow-brand-500/10" title="Increase Progress">
                             <span>+1</span>
                         </button>
                     </div>
@@ -657,11 +776,11 @@ function renderWatchlist() {
     }
 
     card.innerHTML = `
-            <div class="h-40 relative overflow-hidden bg-slate-950 cursor-pointer">
-                <div onclick="openAnimeDetails(${anime.mal_id})" class="absolute inset-0">
-                    <img src="${escapeHtml(anime.image_url)}" alt="${escapeHtml(anime.title)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300">
-                    <div class="absolute inset-0 bg-gradient-to-t from-darkCard via-transparent to-transparent"></div>
-                </div>
+            <div class="h-40 relative overflow-hidden bg-slate-950">
+                <button type="button" onclick="openAnimeDetails(${anime.mal_id})" aria-label="Open details for ${escapeHtml(anime.title)}" class="absolute inset-0 h-full w-full border-0 bg-transparent p-0">
+                    <img src="${escapeHtml(anime.image_url)}" alt="" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300">
+                </button>
+                <div class="absolute inset-0 bg-gradient-to-t from-darkCard via-transparent to-transparent pointer-events-none"></div>
                 ${removeButtonHtml}
                 <div class="absolute top-3 left-3 flex flex-wrap gap-1.5 pointer-events-none">
                     <span class="text-[9px] font-black px-2.5 py-1 rounded-md tracking-wider uppercase ${anime.airing ? "bg-emerald-500 text-white" : "bg-slate-700 text-slate-300"}">
@@ -680,7 +799,9 @@ function renderWatchlist() {
             </div>
             <div class="p-4 flex-1 flex flex-col justify-between">
                 <div>
-                    <h3 onclick="openAnimeDetails(${anime.mal_id})" class="font-extrabold text-sm text-slate-100 line-clamp-1 hover:text-brand-400 cursor-pointer" title="${escapeHtml(anime.title)}">${escapeHtml(anime.title)}</h3>
+                    <h3 class="font-extrabold text-sm text-slate-100 line-clamp-1">
+                        <button type="button" onclick="openAnimeDetails(${anime.mal_id})" class="text-left hover:text-brand-400" title="${escapeHtml(anime.title)}">${escapeHtml(anime.title)}</button>
+                    </h3>
                     ${broadcastHtml}
                     ${middleBoxHtml}
                 </div>
@@ -736,19 +857,20 @@ export function incrementProgress(malId: number, totalEpisodes: number) {
   const anime = animeWatchlist.find((a) => a.mal_id === malId);
   if (!anime) return;
 
-  let currentWatched = getLocalProgress(malId, anime.episodes_watched_mal);
-  currentWatched += 1;
-
-  if (totalEpisodes > 0 && currentWatched > totalEpisodes) {
-    currentWatched = 0;
-  }
+  const currentWatched = getUpdatedProgress(
+    getLocalProgress(malId, anime.episodes_watched_mal),
+    1,
+    totalEpisodes,
+  );
 
   anime.episodes_watched_local = currentWatched;
-  setLocalProgress(malId, currentWatched);
+  let saved = setLocalProgress(malId, currentWatched);
 
-  const isGuest = localStorage.getItem("mal_guest_mode") === "true";
+  const isGuest = readStoredValue("mal_guest_mode") === "true";
   if (isGuest) {
-    localStorage.setItem(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist));
+    saved =
+      writeStoredValue(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist)) &&
+      saved;
   }
 
   const textEl = document.getElementById(`progress-text-${malId}`);
@@ -771,26 +893,31 @@ export function incrementProgress(malId: number, totalEpisodes: number) {
   }
   updateBehindSummary();
   updateGuestStats();
-  showMiniToast(`Watched ep ${currentWatched}`);
+  showMiniToast(
+    saved
+      ? `Watched ep ${currentWatched}`
+      : "Progress changed but couldn't be saved in this browser.",
+  );
 }
 
 export function decrementProgress(malId: number, totalEpisodes: number) {
   const anime = animeWatchlist.find((a) => a.mal_id === malId);
   if (!anime) return;
 
-  let currentWatched = getLocalProgress(malId, anime.episodes_watched_mal);
-  currentWatched -= 1;
-
-  if (currentWatched < 0) {
-    currentWatched = 0;
-  }
+  const currentWatched = getUpdatedProgress(
+    getLocalProgress(malId, anime.episodes_watched_mal),
+    -1,
+    totalEpisodes,
+  );
 
   anime.episodes_watched_local = currentWatched;
-  setLocalProgress(malId, currentWatched);
+  let saved = setLocalProgress(malId, currentWatched);
 
-  const isGuest = localStorage.getItem("mal_guest_mode") === "true";
+  const isGuest = readStoredValue("mal_guest_mode") === "true";
   if (isGuest) {
-    localStorage.setItem(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist));
+    saved =
+      writeStoredValue(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist)) &&
+      saved;
   }
 
   const textEl = document.getElementById(`progress-text-${malId}`);
@@ -813,12 +940,16 @@ export function decrementProgress(malId: number, totalEpisodes: number) {
   }
   updateBehindSummary();
   updateGuestStats();
-  showMiniToast(`Watched ep ${currentWatched}`);
+  showMiniToast(
+    saved
+      ? `Watched ep ${currentWatched}`
+      : "Progress changed but couldn't be saved in this browser.",
+  );
 }
 
 export function addSearchedAnimeByIndex(index: number) {
   const show = currentSearchResults[index];
-  if (!show) return;
+  if (!show || !Number.isInteger(show.mal_id) || show.mal_id <= 0) return;
 
   const alreadyExists = animeWatchlist.some((a) => a.mal_id === show.mal_id);
   if (alreadyExists) {
@@ -826,6 +957,7 @@ export function addSearchedAnimeByIndex(index: number) {
     return;
   }
 
+  const normalizedStatus = normalizeAnimeStatus(show.status);
   const newAnime = {
     mal_id: show.mal_id,
     title: show.title,
@@ -834,8 +966,8 @@ export function addSearchedAnimeByIndex(index: number) {
       show.images?.webp?.large_image_url ||
       show.images?.webp?.image_url ||
       "https://placehold.co/300x450?text=Poster",
-    airing: show.status === "RELEASING" || show.status === "Airing",
-    status: normalizeAnimeStatus(show.status, true),
+    airing: normalizedStatus === "Currently Airing",
+    status: normalizedStatus,
     episodes_total: show.episodes || 0,
     episodes_watched_mal: 0,
     episodes_watched_local: 0,
@@ -854,7 +986,10 @@ export function addSearchedAnimeByIndex(index: number) {
   };
 
   animeWatchlist.unshift(newAnime);
-  localStorage.setItem(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist));
+  const saved = writeStoredValue(
+    GUEST_WATCHLIST_KEY,
+    JSON.stringify(animeWatchlist),
+  );
 
   if (elements.guestSearchInput)
     (elements.guestSearchInput as HTMLInputElement).value = "";
@@ -870,12 +1005,19 @@ export function addSearchedAnimeByIndex(index: number) {
   });
 
   renderWatchlist();
-  showMiniToast(`Added "${newAnime.title}"!`);
+  showMiniToast(
+    saved
+      ? `Added "${newAnime.title}"!`
+      : "Added for this session, but couldn't save to this browser.",
+  );
 }
 
 export function removeAnime(malId: number) {
   animeWatchlist = animeWatchlist.filter((a) => a.mal_id !== malId);
-  localStorage.setItem(GUEST_WATCHLIST_KEY, JSON.stringify(animeWatchlist));
+  const saved = writeStoredValue(
+    GUEST_WATCHLIST_KEY,
+    JSON.stringify(animeWatchlist),
+  );
 
   renderUserHeader({
     username: "Guest Watcher",
@@ -884,7 +1026,11 @@ export function removeAnime(malId: number) {
   });
 
   renderWatchlist();
-  showMiniToast("Anime removed from watchlist.");
+  showMiniToast(
+    saved
+      ? "Anime removed from watchlist."
+      : "Anime removed for this session, but couldn't save to this browser.",
+  );
 }
 
 function showMiniToast(message: string) {
@@ -904,12 +1050,30 @@ function showMiniToast(message: string) {
   }, 2500);
 }
 
+function getSafeHttpUrl(value: unknown): string {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value, window.location.origin);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
 export function openAnimeDetails(malId: number) {
   const anime = animeWatchlist.find((a) => a.mal_id === malId);
   if (!anime) return;
 
+  if (elements.detailsModal?.classList.contains("hidden")) {
+    previouslyFocusedElement =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+  }
   if (elements.modalPoster) {
-    (elements.modalPoster as HTMLImageElement).src = anime.image_url;
+    (elements.modalPoster as HTMLImageElement).src =
+      getSafeHttpUrl(anime.image_url);
+    (elements.modalPoster as HTMLImageElement).alt = `${anime.title} poster`;
   }
   if (elements.modalTitle) {
     elements.modalTitle.textContent = anime.title;
@@ -967,8 +1131,9 @@ export function openAnimeDetails(malId: number) {
   }
   if (elements.modalTrailerBtn) {
     const btn = elements.modalTrailerBtn as HTMLAnchorElement;
-    if (anime.trailer_url) {
-      btn.href = anime.trailer_url;
+    const trailerUrl = getSafeHttpUrl(anime.trailer_url);
+    if (trailerUrl) {
+      btn.href = trailerUrl;
       btn.style.display = "inline-flex";
     } else {
       btn.style.display = "none";
@@ -977,14 +1142,16 @@ export function openAnimeDetails(malId: number) {
 
   if (elements.modalMalLink) {
     const link = elements.modalMalLink as HTMLAnchorElement;
-    if (anime.url) {
-      link.href = anime.url;
+    const animeUrl = getSafeHttpUrl(anime.url);
+    if (animeUrl) {
+      link.href = animeUrl;
       link.style.display = "inline-flex";
     } else {
       link.style.display = "none";
     }
   }
   elements.detailsModal?.classList.remove("hidden");
+  elements.closeModalBtn?.focus();
 }
 
 (window as any).openAnimeDetails = openAnimeDetails;

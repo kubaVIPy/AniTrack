@@ -1,4 +1,4 @@
-import { DAY_MAP_JST, FALLBACK_AIRING_ANIME } from "./constants";
+import { DAY_MAP_JST } from "./constants";
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -176,7 +176,28 @@ export function normalizeAnimeStatus(
   if (status === "NOT_YET_RELEASED" || status === "Not yet aired") return "TBA";
   if (status === "CANCELLED" || status === "Cancelled") return "Cancelled";
   if (typeof status === "string" && status) return status;
-  return fallbackAiring ? "Currently Airing" : "Finished Airing";
+  return fallbackAiring ? "Currently Airing" : "Unknown";
+}
+
+export function isCompletedAnime(status: string | undefined): boolean {
+  return Boolean(status) && normalizeAnimeStatus(status) === "Finished Airing";
+}
+
+export function getUpdatedProgress(
+  currentProgress: number,
+  change: number,
+  totalEpisodes: number,
+): number {
+  const current = Number.isFinite(currentProgress)
+    ? Math.max(Math.floor(currentProgress), 0)
+    : 0;
+  const increment = Number.isFinite(change) ? Math.trunc(change) : 0;
+  const updated = Math.max(current + increment, 0);
+  const total =
+    Number.isFinite(totalEpisodes) && totalEpisodes > 0
+      ? Math.floor(totalEpisodes)
+      : Number.POSITIVE_INFINITY;
+  return Math.min(updated, total);
 }
 
 export function buildBroadcastFromAiringAt(airingAt: number) {
@@ -209,9 +230,11 @@ export function buildBroadcastFromAiringAt(airingAt: number) {
     day: localDay,
     time: localTime,
     timezone: localTimeZone,
+    sourceDay: jstDay,
+    sourceTime: jstTime,
+    sourceTimezone: "Asia/Tokyo",
     string: `${localDay}s at ${localTime}`,
     sourceString: `${jstDay}s at ${jstTime} (JST)`,
-    sourceTimezone: "Asia/Tokyo",
   };
 }
 
@@ -377,12 +400,38 @@ export function getJstOccurrenceUtc(
     return broadcast.airingAt * 1000;
   }
 
-  if (!broadcast || !broadcast.day || !broadcast.time) return null;
+  if (!broadcast) return null;
 
-  const targetDay = DAY_MAP_JST[broadcast.day.toLowerCase()];
+  const legacySource = /^([a-z]+)s?\s+at\s+(\d{1,2}:\d{2})(?:\s+\(JST\))?$/i.exec(
+    broadcast.sourceString || "",
+  );
+  const scheduleDay =
+    broadcast.sourceDay || legacySource?.[1] || broadcast.day;
+  const scheduleTime =
+    broadcast.sourceTime || legacySource?.[2] || broadcast.time;
+  if (
+    typeof scheduleDay !== "string" ||
+    typeof scheduleTime !== "string" ||
+    !scheduleDay ||
+    !scheduleTime
+  ) {
+    return null;
+  }
+
+  const targetDay = DAY_MAP_JST[scheduleDay.toLowerCase()];
   if (targetDay === undefined) return null;
 
-  const [targetHours, targetMinutes] = broadcast.time.split(":").map(Number);
+  const [targetHours, targetMinutes] = scheduleTime.split(":").map(Number);
+  if (
+    !Number.isInteger(targetHours) ||
+    !Number.isInteger(targetMinutes) ||
+    targetHours < 0 ||
+    targetHours > 23 ||
+    targetMinutes < 0 ||
+    targetMinutes > 59
+  ) {
+    return null;
+  }
   const jst = getJstComponents();
 
   let daysAhead = targetDay - jst.dayOfWeek;
@@ -413,186 +462,88 @@ export function getJstOccurrenceUtc(
 
 export async function fetchUserProfile(username: string) {
   const encodedUsername = encodeURIComponent(username);
-  const fallbackProfile = {
-    username: username,
-    images: {
-      webp: {
-        image_url: `https://placehold.co/100x100?text=${encodeURIComponent(username.substring(0, 3).toUpperCase())}`,
-      },
-    },
-    statistics: { anime: { watching: 0 } },
-  };
-
-  try {
-    const profileRes = await fetchWithRetry(
-      `https://api.jikan.moe/v4/users/${encodedUsername}`,
-      { retries: 2, retryDelayMs: 1000 },
-    );
-    if (profileRes.ok) {
-      const profileJson = await profileRes.json();
-      if (profileJson && profileJson.data) {
-        return profileJson.data;
-      }
-    }
-  } catch (e) {
-    console.warn("Unable to fetch user profile details:", e);
-  }
-  return fallbackProfile;
-}
-
-export function parseMalWatchingListMarkdown(
-  markdown: string,
-  username: string,
-): any[] {
-  const sectionStart = markdown.indexOf("CURRENTLY WATCHING");
-  if (sectionStart === -1) {
-    throw new Error(
-      "Unable to read the MyAnimeList watching page for this user.",
-    );
-  }
-
-  const sectionEnd = markdown.indexOf(
-    "MyAnimeList.net is a property",
-    sectionStart,
+  const profileRes = await fetchWithRetry(
+    `https://api.jikan.moe/v4/users/${encodedUsername}`,
+    { retries: 2, retryDelayMs: 1000 },
   );
-  const section = markdown.slice(
-    sectionStart,
-    sectionEnd === -1 ? undefined : sectionEnd,
-  );
-  const rowPattern =
-    /\|\s*\|\s*\d+\s*\|\s*\[!\[Image\s*\d+\]\((https?:\/\/cdn\.myanimelist\.net\/[^)]+)\)\]\((?:https?:\/\/)?myanimelist\.net\/anime\/(\d+)\/[^)]+\)\s*\|\s*\[([^\]]+)\]\((?:https?:\/\/)?myanimelist\.net\/anime\/\2\/[^)]+\)([\s\S]*?)\|\s*\[([\-\d]+)\]\([^)]+\)\s*\|\s*([A-Za-z ]+)\s*\|\s*\[([\-\d]+)\]\([^)]+\)\s*\/\s*([\-\d]+|-)\s*\|/g;
-
-  const listItems = [];
-  for (const match of section.matchAll(rowPattern)) {
-    const imageUrl = match[1];
-    const malId = Number(match[2]);
-    const title = match[3].trim();
-    const titleCell = match[4];
-    const score = match[5] === "-" ? 0 : Number(match[5]);
-    const airing = /\bAiring\b/.test(titleCell);
-    const episodesWatched = match[7] === "-" ? 0 : Number(match[7]);
-    const episodesTotal = match[8] === "-" ? 0 : Number(match[8]);
-
-    listItems.push({
-      anime: {
-        mal_id: malId,
-        title: title,
-        title_english: title,
-        images: { webp: { image_url: imageUrl } },
-        status: airing ? "Currently Airing" : "Finished Airing",
-        episodes: episodesTotal,
-        score: score,
-        url: `https://myanimelist.net/anime/${malId}`,
-      },
-      episodes_watched: episodesWatched,
-      score: score,
-    });
+  if (!profileRes.ok) {
+    throw new Error(`MyAnimeList profile request failed (${profileRes.status}).`);
   }
-
-  if (listItems.length === 0) {
-    throw new Error(
-      `No anime entries were found on the MyAnimeList watching page for ${username}.`,
-    );
+  const profileJson = await profileRes.json();
+  if (!profileJson?.data) {
+    throw new Error("MyAnimeList returned an invalid profile response.");
   }
-
-  return listItems;
-}
-
-export async function fetchUserWatchingListFromMalJson(
-  username: string,
-): Promise<any[]> {
-  const encodedUsername = encodeURIComponent(username);
-  const targetUrl = `https://myanimelist.net/animelist/${encodedUsername}/load.json?status=1`;
-  const proxiedUrl = `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`;
-
-  const response = await fetch(proxiedUrl);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch MAL JSON list (${response.status})`);
-  }
-
-  const rawList: any[] = await response.json();
-
-  return rawList.map((item: any) => {
-    let highResPoster =
-      item.anime_image_path || "https://placehold.co/300x450?text=Poster";
-    if (highResPoster.includes("/r/")) {
-      highResPoster = highResPoster.replace(/\/r\/\d+x\d+/, "");
-      highResPoster = highResPoster.split("?")[0];
-    }
-
-    return {
-      anime: {
-        mal_id: item.anime_id,
-        title: item.anime_title,
-        title_english: item.anime_title,
-        images: {
-          webp: {
-            image_url: highResPoster,
-          },
-        },
-        status:
-          item.anime_airing_status === 1
-            ? "Currently Airing"
-            : "Finished Airing",
-        episodes: item.anime_num_episodes,
-        score: item.score || 0,
-        url: `https://myanimelist.net${item.anime_url}`,
-      },
-      episodes_watched: item.num_watched_episodes,
-      score: item.score || 0,
-    };
-  });
+  return profileJson.data;
 }
 
 export async function fetchUserWatchingListFromJikan(
   username: string,
 ): Promise<any[]> {
   const encodedUsername = encodeURIComponent(username);
-  const animeListRes = await fetchWithRetry(
-    `https://api.jikan.moe/v4/users/${encodedUsername}/animelist?status=watching&limit=100`,
-    { retries: 3, retryDelayMs: 1500 },
-  );
-  if (!animeListRes.ok) {
-    const err: any = new Error(
-      `MyAnimeList API error (${animeListRes.status})`,
-    );
-    err.code =
-      animeListRes.status === 404 ? "NOT_FOUND" : "TEMPORARY_UNAVAILABLE";
-    throw err;
+  const allItems: any[] = [];
+
+  for (let page = 1; ; page += 1) {
+    let animeListRes: Response;
+    try {
+      animeListRes = await fetchWithRetry(
+        `https://api.jikan.moe/v4/users/${encodedUsername}/animelist?status=watching&limit=100&page=${page}`,
+        { retries: 3, retryDelayMs: 1500 },
+      );
+    } catch (cause) {
+      const error: any = new Error(
+        "MyAnimeList is temporarily unavailable.",
+        { cause },
+      );
+      error.code = "TEMPORARY_UNAVAILABLE";
+      throw error;
+    }
+    if (!animeListRes.ok) {
+      const error: any = new Error(
+        `MyAnimeList list request failed (${animeListRes.status}).`,
+      );
+      error.code =
+        animeListRes.status === 404
+          ? "NOT_FOUND"
+          : animeListRes.status >= 500 || animeListRes.status === 429
+            ? "TEMPORARY_UNAVAILABLE"
+            : "REQUEST_FAILED";
+      throw error;
+    }
+
+    const animeListJson = await animeListRes.json();
+    if (!Array.isArray(animeListJson?.data)) {
+      throw new Error("MyAnimeList returned an invalid watchlist response.");
+    }
+    allItems.push(...animeListJson.data);
+
+    if (
+      !animeListJson.pagination?.has_next_page ||
+      animeListJson.data.length === 0
+    ) {
+      break;
+    }
   }
-  const animeListJson = await animeListRes.json();
-  return animeListJson.data || [];
+
+  return allItems;
 }
 
 export async function fetchUserWatchingList(username: string): Promise<any[]> {
-  try {
-    console.log("Fetching via direct MAL JSON proxy...");
-    return await fetchUserWatchingListFromMalJson(username);
-  } catch (proxyError) {
-    console.warn(
-      "Direct MAL JSON fetch failed, falling back to Jican API...",
-      proxyError,
-    );
-  }
   return fetchUserWatchingListFromJikan(username);
 }
 
 export async function fetchLiveWeeklySchedule(): Promise<any[]> {
-  try {
-    const scheduleRes = await fetch(
-      `https://api.jikan.moe/v4/schedules?limit=100`,
-    );
-    if (scheduleRes.ok) {
-      const scheduleJson = await scheduleRes.json();
-      const airingShows = scheduleJson.data || [];
-      if (airingShows.length > 0) {
-        return mapJikanShowsToWatchlist(airingShows);
-      }
-    }
-  } catch (err) {
-    console.warn("API Exception. Loading offline backup...", err);
+  const scheduleRes = await fetchWithRetry(
+    "https://api.jikan.moe/v4/schedules?limit=100",
+    { retries: 3, retryDelayMs: 1500 },
+  );
+  if (!scheduleRes.ok) {
+    throw new Error(`Live schedule request failed (${scheduleRes.status}).`);
   }
-  return [...FALLBACK_AIRING_ANIME];
+  const scheduleJson = await scheduleRes.json();
+  if (!Array.isArray(scheduleJson?.data)) {
+    throw new Error("Jikan returned an invalid schedule response.");
+  }
+  return mapJikanShowsToWatchlist(scheduleJson.data);
 }
 
 export function mapJikanShowsToWatchlist(rawShows: any[]): any[] {
@@ -606,8 +557,8 @@ export function mapJikanShowsToWatchlist(rawShows: any[]): any[] {
         show.images?.webp?.large_image_url ||
         show.images?.webp?.image_url ||
         "https://placehold.co/300x450?text=Poster",
-      airing: show.status === "Currently Airing",
-      status: show.status,
+      airing: normalizeAnimeStatus(show.status) === "Currently Airing",
+      status: normalizeAnimeStatus(show.status),
       episodes_total: show.episodes || 0,
       episodes_watched_mal: 0,
       episodes_watched_local: cachedProgress,
@@ -645,7 +596,7 @@ export async function searchAnimeFromAniList(query: string): Promise<any[]> {
   const json = await response.json();
   const results = json.data?.Page?.media || [];
 
-  return results.map((item: any) => {
+  return results.filter((item: any) => Number.isInteger(item.idMal) && item.idMal > 0).map((item: any) => {
     // Dynamic countdown data extraction
     const airingEpisode = item.nextAiringEpisode || null;
     const broadcast = airingEpisode
@@ -687,8 +638,14 @@ export async function searchAnimeFromAniList(query: string): Promise<any[]> {
 export function getLocalProgress(malId: number, fallbackVal: number): number {
   const cacheKey = "local_progress_cache";
   try {
-    const cache = JSON.parse(localStorage.getItem(cacheKey) || "{}");
-    if (cache[malId] !== undefined) {
+    const cache = JSON.parse(readStoredValue(cacheKey) || "{}");
+    if (
+      cache &&
+      typeof cache === "object" &&
+      !Array.isArray(cache) &&
+      Number.isFinite(cache[malId]) &&
+      cache[malId] >= 0
+    ) {
       return cache[malId];
     }
   } catch (e) {
@@ -697,14 +654,136 @@ export function getLocalProgress(malId: number, fallbackVal: number): number {
   return fallbackVal;
 }
 
-export function setLocalProgress(malId: number, progressVal: number): void {
+export function setLocalProgress(malId: number, progressVal: number): boolean {
   const cacheKey = "local_progress_cache";
   try {
-    const cache = JSON.parse(localStorage.getItem(cacheKey) || "{}");
+    let cache: Record<string, number>;
+    try {
+      const parsed = JSON.parse(readStoredValue(cacheKey) || "{}");
+      cache =
+        parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? parsed
+          : {};
+    } catch {
+      console.warn("Invalid local progress cache was replaced.");
+      cache = {};
+    }
     cache[malId] = progressVal;
-    localStorage.setItem(cacheKey, JSON.stringify(cache));
+    return writeStoredValue(cacheKey, JSON.stringify(cache));
   } catch (e) {
     console.error("Local storage progress save failed:", e);
+    return false;
+  }
+}
+
+export function readStoredValue(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch (error) {
+    console.error(`Unable to read local storage key "${key}":`, error);
+    return null;
+  }
+}
+
+export function writeStoredValue(key: string, value: string): boolean {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (error) {
+    console.error(`Unable to save local storage key "${key}":`, error);
+    return false;
+  }
+}
+
+export function removeStoredValue(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch (error) {
+    console.error(`Unable to remove local storage key "${key}":`, error);
+  }
+}
+
+export function parseStoredWatchlist(raw: string | null): {
+  anime: any[];
+  invalid: boolean;
+} {
+  if (raw === null) return { anime: [], invalid: false };
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { anime: [], invalid: true };
+
+    let invalid = false;
+    const anime = parsed.flatMap((item) => {
+      if (
+        !item ||
+        typeof item !== "object" ||
+        !Number.isInteger(item.mal_id) ||
+        item.mal_id <= 0 ||
+        typeof item.title !== "string" ||
+        !item.title.trim()
+      ) {
+        invalid = true;
+        return [];
+      }
+
+      const numberOrZero = (value: unknown) =>
+        typeof value === "number" && Number.isFinite(value) && value >= 0
+          ? value
+          : 0;
+      const stringOr = (value: unknown, fallback = "") =>
+        typeof value === "string" ? value : fallback;
+      const safeItem = {
+        ...item,
+        title_english: stringOr(item.title_english, item.title),
+        image_url: stringOr(item.image_url),
+        status: stringOr(item.status, "Unknown"),
+        airing:
+          typeof item.airing === "boolean"
+            ? item.airing
+            : normalizeAnimeStatus(item.status) === "Currently Airing",
+        episodes_total: numberOrZero(item.episodes_total),
+        episodes_watched_mal: numberOrZero(item.episodes_watched_mal),
+        episodes_watched_local: numberOrZero(item.episodes_watched_local),
+        score: numberOrZero(item.score),
+        broadcast:
+          item.broadcast &&
+          typeof item.broadcast === "object" &&
+          !Array.isArray(item.broadcast)
+            ? item.broadcast
+            : null,
+        genres: Array.isArray(item.genres) ? item.genres : [],
+        synopsis: stringOr(item.synopsis),
+        studio: stringOr(item.studio, "Unknown Studio"),
+        trailer_url: stringOr(item.trailer_url),
+        season: stringOr(item.season),
+        url: stringOr(item.url),
+      };
+      if (
+        safeItem.title_english !== item.title_english ||
+        safeItem.image_url !== item.image_url ||
+        safeItem.status !== item.status ||
+        safeItem.airing !== item.airing ||
+        safeItem.episodes_total !== item.episodes_total ||
+        safeItem.episodes_watched_mal !== item.episodes_watched_mal ||
+        safeItem.episodes_watched_local !== item.episodes_watched_local ||
+        safeItem.score !== item.score ||
+        safeItem.broadcast !== item.broadcast ||
+        safeItem.genres !== item.genres ||
+        safeItem.synopsis !== item.synopsis ||
+        safeItem.studio !== item.studio ||
+        safeItem.trailer_url !== item.trailer_url ||
+        safeItem.season !== item.season ||
+        safeItem.url !== item.url
+      ) {
+        invalid = true;
+      }
+      return [safeItem];
+    });
+    return { anime, invalid };
+  } catch (error) {
+    console.error("Saved guest watchlist could not be parsed:", error);
+    return { anime: [], invalid: true };
   }
 }
 

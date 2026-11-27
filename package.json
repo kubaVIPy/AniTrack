@@ -1,18 +1,26 @@
 {
   "name": "anitrack",
   "version": "1.0.0",
-  "description": "Live MyAnimeList Broadcast Tracker with countdown timers, weekly calendar, and multi-API fallback",
+  "description": "Live MyAnimeList broadcast tracker with localized schedules and guest watchlists",
   "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "test": "vitest run",
     "preview": "vite preview",
     "predeploy": "npm run build",
     "deploy": "gh-pages -d dist"
   },
   "devDependencies": {
+    "autoprefixer": "^10.7.0",
     "gh-pages": "^6.3.0",
+    "postcss": "^8.5.33",
+    "tailwindcss": "^3.4.19",
     "typescript": "^5.5.4",
-    "vite": "^5.4.2"
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   }
 }

@@ -8,6 +8,9 @@ export default defineConfig({
     outDir: "dist",
     sourcemap: true,
   },
+  css: {
+    transformer: "postcss",
+  },
   server: {
     port: 3000,
     open: true,

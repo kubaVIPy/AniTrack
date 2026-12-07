@@ -77,6 +77,12 @@ const ANILIST_MEDIA_FIELDS = `
         id
         site
     }
+    airingSchedule(notYetAired: true, perPage: 25) {
+        nodes {
+            airingAt
+            episode
+        }
+    }
 `;
 
 const ANILIST_USER_LIST_QUERY = `
@@ -87,28 +93,15 @@ query ($name: String) {
             large
         }
     }
-    MediaListCollection(userName: $name, type: ANIME, status: CURRENT) {
+    MediaListCollection(userName: $name, type: ANIME, status_in: [CURRENT, REPEATING]) {
         lists {
             entries {
+                status
                 progress
                 score(format: POINT_10)
                 media {
                     ${ANILIST_MEDIA_FIELDS}
                 }
-            }
-        }
-    }
-}
-`;
-
-const ANILIST_SCHEDULE_QUERY = `
-query {
-    Page(perPage: 50) {
-        airingSchedules(notYetAired: true, sort: TIME) {
-            airingAt
-            episode
-            media {
-                ${ANILIST_MEDIA_FIELDS}
             }
         }
     }
@@ -150,7 +143,33 @@ function getAniListInternalId(media: any): number {
       : 0;
 }
 
-function mapAniListMedia(media: any, progress = 0, listScore = 0) {
+function parseAiringSchedule(media: any): { airingAt: number; episode: number }[] {
+  const nodes = Array.isArray(media?.airingSchedule?.nodes)
+    ? media.airingSchedule.nodes
+    : [];
+  const schedule = nodes
+    .filter(
+      (node: any) =>
+        Number.isFinite(node?.airingAt) && Number.isInteger(node?.episode),
+    )
+    .map((node: any) => ({ airingAt: node.airingAt, episode: node.episode }));
+  const next = media?.nextAiringEpisode;
+  if (
+    Number.isFinite(next?.airingAt) &&
+    Number.isInteger(next?.episode) &&
+    !schedule.some((entry: any) => entry.episode === next.episode)
+  ) {
+    schedule.push({ airingAt: next.airingAt, episode: next.episode });
+  }
+  return schedule.sort((a: any, b: any) => a.airingAt - b.airingAt);
+}
+
+function mapAniListMedia(
+  media: any,
+  progress = 0,
+  listScore = 0,
+  listStatus = "",
+) {
   const id = getAniListInternalId(media);
   const airingEpisode = media?.nextAiringEpisode || null;
   const status = normalizeAnimeStatus(
@@ -181,7 +200,9 @@ function mapAniListMedia(media: any, progress = 0, listScore = 0) {
     status,
     episodes_total: Number(media?.episodes) || 0,
     episodes_watched_mal: Number(progress) || 0,
-    episodes_watched_local: getLocalProgress(id, Number(progress) || 0),
+    episodes_watched_local: Number(progress) || 0,
+    rewatching: listStatus === "REPEATING",
+    airing_schedule: parseAiringSchedule(media),
     score:
       Number(listScore) > 0
         ? Number(listScore)
@@ -411,47 +432,42 @@ export function buildBroadcastFromAiringAt(airingAt: number) {
   };
 }
 
-export async function fetchAniListMediaByMalId(malId: number) {
-  const data = await queryAniList(
-    `query ($idMal: Int) {
-        Media(idMal: $idMal, type: ANIME) {
-            ${ANILIST_MEDIA_FIELDS}
-        }
-    }`,
-    { idMal: malId },
-  );
-  return data?.Media || null;
-}
 
-export async function fetchAniListScheduleMap(malIds: number[]) {
-  const scheduleMap: Record<number, any> = {};
-  const uniqueIds = [...new Set(malIds)].filter((id) => id > 0);
+export async function fetchAniListMediaByIds(
+  anilistIds: number[],
+  malIds: number[] = [],
+): Promise<any[]> {
+  const results: any[] = [];
+  const batches: { field: "id_in" | "idMal_in"; ids: number[] }[] = [];
+  const addBatches = (field: "id_in" | "idMal_in", ids: number[]) => {
+    const unique = [...new Set(ids)].filter(
+      (id) => Number.isInteger(id) && id > 0,
+    );
+    for (let i = 0; i < unique.length; i += 50) {
+      batches.push({ field, ids: unique.slice(i, i + 50) });
+    }
+  };
+  addBatches("id_in", anilistIds);
+  addBatches("idMal_in", malIds);
 
-  if (uniqueIds.length === 0) return scheduleMap;
-
-  const chunkSize = 40;
-  for (let i = 0; i < uniqueIds.length; i += chunkSize) {
-    const chunk = uniqueIds.slice(i, i + chunkSize);
+  for (let i = 0; i < batches.length; i++) {
+    const { field, ids } = batches[i];
     const data = await queryAniList(
       `query ($ids: [Int]) {
           Page(perPage: 50) {
-              media(idMal_in: $ids, type: ANIME) {
+              media(${field}: $ids, type: ANIME) {
                   ${ANILIST_MEDIA_FIELDS}
               }
           }
       }`,
-      { ids: chunk },
+      { ids },
     );
     for (const media of data?.Page?.media || []) {
-      if (Number.isInteger(media?.idMal) && media.idMal > 0) {
-        scheduleMap[media.idMal] = mapAniListMedia(media);
-      }
+      results.push(mapAniListMedia(media));
     }
-
-    if (i + chunkSize < uniqueIds.length) await delay(1000);
+    if (i + 1 < batches.length) await delay(700);
   }
-
-  return scheduleMap;
+  return results;
 }
 
 export async function fetchAniListUserList(username: string): Promise<{
@@ -483,7 +499,7 @@ export async function fetchAniListUserList(username: string): Promise<{
     anime: entries
       .filter((entry: any) => entry?.media && getAniListInternalId(entry.media))
       .map((entry: any) =>
-        mapAniListMedia(entry.media, entry.progress, entry.score),
+        mapAniListMedia(entry.media, entry.progress, entry.score, entry.status),
       ),
   };
 }
@@ -614,129 +630,11 @@ export function getJstOccurrenceUtc(
   );
 }
 
-export function parseMalXml(xml: string): {
-  username: string;
-  anime: any[];
-} {
-  const document = new DOMParser().parseFromString(xml, "application/xml");
-  if (document.querySelector("parsererror")) {
-    throw new Error("The selected file isn't valid MyAnimeList XML.");
-  }
-
-  const readText = (parent: Document | Element, tagName: string) =>
-    parent.getElementsByTagName(tagName)[0]?.textContent?.trim() || "";
-  const username = readText(document, "user_name");
-  const anime = Array.from(document.getElementsByTagName("anime"))
-    .filter((entry) => readText(entry, "my_status") === "1")
-    .flatMap((entry) => {
-      const malId = Number(readText(entry, "series_animedb_id"));
-      const title = readText(entry, "series_title");
-      if (!Number.isInteger(malId) || malId <= 0 || !title) return [];
-
-      const episodeCount = Number(readText(entry, "series_episodes"));
-      const episodesWatched = Number(readText(entry, "my_watched_episodes"));
-      const score = Number(readText(entry, "my_score"));
-
-      return [
-        {
-          anime: {
-            mal_id: malId,
-            title,
-            title_english: title,
-            images: { webp: { image_url: "" } },
-            status: "Unknown",
-            episodes:
-              Number.isInteger(episodeCount) && episodeCount > 0
-                ? episodeCount
-                : 0,
-            score: Number.isFinite(score) && score >= 0 ? score : 0,
-            url: `https://myanimelist.net/anime/${malId}`,
-          },
-          episodes_watched:
-            Number.isInteger(episodesWatched) && episodesWatched >= 0
-              ? episodesWatched
-              : 0,
-          score: Number.isFinite(score) && score >= 0 ? score : 0,
-        },
-      ];
-    });
-
-  if (anime.length === 0) {
-    throw new Error(
-      "No valid Currently Watching entries were found in this MAL export.",
-    );
-  }
-
-  return { username, anime };
-}
-
-export async function fetchLiveWeeklySchedule(): Promise<any[]> {
-  const data = await queryAniList(ANILIST_SCHEDULE_QUERY);
-  const shows = new Map<number, any>();
-  for (const schedule of data?.Page?.airingSchedules || []) {
-    if (!schedule?.media) continue;
-    const media = {
-      ...schedule.media,
-      nextAiringEpisode:
-        schedule.media.nextAiringEpisode || {
-          airingAt: schedule.airingAt,
-          episode: schedule.episode,
-        },
-    };
-    const mapped = mapAniListMedia(media);
-    if (mapped.mal_id && !shows.has(mapped.mal_id)) {
-      shows.set(mapped.mal_id, mapped);
-    }
-  }
-  return [...shows.values()];
-}
-
 export async function searchAnimeFromAniList(query: string): Promise<any[]> {
   const data = await queryAniList(ANILIST_SEARCH_QUERY, { search: query });
   return (data?.Page?.media || [])
     .map((media: any) => mapAniListMedia(media))
     .filter((media: any) => media.mal_id !== 0);
-}
-
-export function getLocalProgress(malId: number, fallbackVal: number): number {
-  const cacheKey = "local_progress_cache";
-  try {
-    const cache = JSON.parse(readStoredValue(cacheKey) || "{}");
-    if (
-      cache &&
-      typeof cache === "object" &&
-      !Array.isArray(cache) &&
-      Number.isFinite(cache[malId]) &&
-      cache[malId] >= 0
-    ) {
-      return cache[malId];
-    }
-  } catch (e) {
-    console.error("Local storage progress retrieval failed:", e);
-  }
-  return fallbackVal;
-}
-
-export function setLocalProgress(malId: number, progressVal: number): boolean {
-  const cacheKey = "local_progress_cache";
-  try {
-    let cache: Record<string, number>;
-    try {
-      const parsed = JSON.parse(readStoredValue(cacheKey) || "{}");
-      cache =
-        parsed && typeof parsed === "object" && !Array.isArray(parsed)
-          ? parsed
-          : {};
-    } catch {
-      console.warn("Invalid local progress cache was replaced.");
-      cache = {};
-    }
-    cache[malId] = progressVal;
-    return writeStoredValue(cacheKey, JSON.stringify(cache));
-  } catch (e) {
-    console.error("Local storage progress save failed:", e);
-    return false;
-  }
 }
 
 export function readStoredValue(key: string): string | null {
@@ -821,6 +719,15 @@ export function parseStoredWatchlist(raw: string | null): {
         trailer_url: stringOr(item.trailer_url),
         season: stringOr(item.season),
         url: stringOr(item.url),
+        rewatching: item.rewatching === true,
+        airing_schedule: Array.isArray(item.airing_schedule)
+          ? item.airing_schedule.filter(
+              (entry: any) =>
+                entry &&
+                Number.isFinite(entry.airingAt) &&
+                Number.isInteger(entry.episode),
+            )
+          : [],
       };
       if (
         safeItem.title_english !== item.title_english ||
@@ -857,28 +764,72 @@ export function getNextAiringTimestamp(broadcast: any): number | null {
   return getJstOccurrenceUtc(broadcast, { next: true, ignoreAiringAt: true });
 }
 
+export function getAiringSchedule(
+  anime: any,
+): { airingAt: number; episode: number }[] {
+  const schedule = Array.isArray(anime?.airing_schedule)
+    ? anime.airing_schedule.filter(
+        (entry: any) =>
+          Number.isFinite(entry?.airingAt) && Number.isInteger(entry?.episode),
+      )
+    : [];
+  if (
+    schedule.length === 0 &&
+    Number(anime?.next_airing_at) > 0 &&
+    Number(anime?.next_airing_episode) > 0
+  ) {
+    schedule.push({
+      airingAt: Number(anime.next_airing_at),
+      episode: Number(anime.next_airing_episode),
+    });
+  }
+  return [...schedule].sort((a, b) => a.airingAt - b.airingAt);
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Next episode airing time (ms) using AniList's real schedule when known. */
+export function getNextAiringForAnime(
+  anime: any,
+  now = Date.now(),
+): number | null {
+  const upcoming = getAiringSchedule(anime).find(
+    (entry) => entry.airingAt * 1000 > now,
+  );
+  if (upcoming) return upcoming.airingAt * 1000;
+  return getNextAiringTimestamp(anime?.broadcast);
+}
+
+/**
+ * Number of episodes released so far, or null when it can't be known
+ * (e.g. a releasing show with no airing schedule on AniList).
+ */
 export function getReleasedEpisodeCount(
   anime: any,
   now = Date.now(),
-): number {
+): number | null {
   const total = Number(anime?.episodes_total) || 0;
-  const watched = Math.max(
-    Number(anime?.episodes_watched_mal) || 0,
-    Number(anime?.episodes_watched_local) || 0,
-    0,
-  );
-  if (isCompletedAnime(anime?.status)) return total > 0 ? total : watched;
-  if (!anime?.airing) return watched;
+  const status = normalizeAnimeStatus(anime?.status);
+  if (status === "Finished Airing") return total > 0 ? total : null;
+  if (status === "TBA") return 0;
+  if (!anime?.airing) return null;
 
-  const nextEpisode = Number(anime?.next_airing_episode) || 0;
-  if (nextEpisode <= 0) return watched;
+  const schedule = getAiringSchedule(anime);
+  if (schedule.length === 0) return null;
 
-  const airingAt = Number(anime?.next_airing_at) * 1000;
-  if (airingAt <= 0) return Math.max(nextEpisode - 1, watched);
-  if (airingAt > now) return Math.max(nextEpisode - 1, watched);
-
-  const elapsedWeeks = Math.floor((now - airingAt) / (7 * 24 * 60 * 60 * 1000));
-  const released = Math.max(nextEpisode + elapsedWeeks, watched);
+  const aired = schedule.filter((entry) => entry.airingAt * 1000 <= now);
+  let released: number;
+  if (aired.length === 0) {
+    released = schedule[0].episode - 1;
+  } else if (aired.length < schedule.length) {
+    released = Math.max(...aired.map((entry) => entry.episode));
+  } else {
+    // Every known airing has passed (data from an old sync): estimate weekly.
+    const last = schedule[schedule.length - 1];
+    released =
+      last.episode + Math.floor((now - last.airingAt * 1000) / WEEK_MS);
+  }
+  released = Math.max(released, 0);
   return total > 0 ? Math.min(released, total) : released;
 }
 

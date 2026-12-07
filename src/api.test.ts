@@ -3,7 +3,7 @@ import {
   buildBroadcastFromAiringAt,
   fetchWithRetry,
   fetchAniListUserList,
-  fetchLiveWeeklySchedule,
+  fetchAniListMediaByIds,
   getReleasedEpisodeCount,
   getNextAiringTimestamp,
   getUpdatedProgress,
@@ -98,6 +98,42 @@ describe("watchlist behavior", () => {
       ),
     ).toBe(7);
   });
+
+  it("uses AniList's real airing schedule so breaks don't count as released", () => {
+    const now = Date.UTC(2026, 5, 1);
+    const sec = (ms: number) => Math.floor(ms / 1000);
+    const day = 24 * 60 * 60 * 1000;
+    const anime = {
+      status: "Currently Airing",
+      airing: true,
+      episodes_total: 12,
+      episodes_watched_local: 6,
+      airing_schedule: [
+        { airingAt: sec(now - 2 * day), episode: 6 },
+        // Three-week break before episode 7.
+        { airingAt: sec(now + 19 * day), episode: 7 },
+      ],
+    };
+    expect(getReleasedEpisodeCount(anime, now)).toBe(6);
+  });
+
+  it("reports an unknown release count instead of claiming up to date", () => {
+    expect(
+      getReleasedEpisodeCount({
+        status: "Currently Airing",
+        airing: true,
+        episodes_total: 0,
+        episodes_watched_local: 2,
+      }),
+    ).toBeNull();
+    expect(
+      getReleasedEpisodeCount({
+        status: "Finished Airing",
+        airing: false,
+        episodes_total: 24,
+      }),
+    ).toBe(24);
+  });
 });
 
 describe("API timeout handling", () => {
@@ -152,7 +188,8 @@ describe("airing timestamps", () => {
 describe("AniList account and search", () => {
   it("loads a public AniList user's current list and normalizes its metadata", async () => {
     vi.stubGlobal("localStorage", {
-      getItem: () => null,
+      // Stale progress from older versions must never override AniList.
+      getItem: () => JSON.stringify({ 42: 1 }),
       setItem: () => undefined,
       removeItem: () => undefined,
     });
@@ -208,49 +245,52 @@ describe("AniList account and search", () => {
       studio: "Studio",
       next_airing_episode: 6,
       status: "Currently Airing",
+      rewatching: false,
+      airing_schedule: [{ airingAt: 1_800_000_000, episode: 6 }],
     });
     expect(fetchMock.mock.calls[0][0]).toBe("https://graphql.anilist.co");
-    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).query).toContain(
-      "MediaListCollection",
-    );
+    const query = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).query;
+    expect(query).toContain("MediaListCollection");
+    expect(query).toContain("status_in: [CURRENT, REPEATING]");
   });
 
-  it("loads the current AniList airing schedule for guest mode", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            data: {
-              Page: {
-                airingSchedules: [
-                  {
-                    airingAt: 1_800_000_000,
-                    episode: 3,
-                    media: {
-                      id: 200,
-                      idMal: null,
-                      status: "RELEASING",
-                      title: { romaji: "Unlinked airing" },
-                      coverImage: { large: "https://img.test/cover.jpg" },
-                    },
+  it("refreshes guest shows by their own AniList IDs", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: {
+            Page: {
+              media: [
+                {
+                  id: 200,
+                  idMal: null,
+                  status: "RELEASING",
+                  title: { romaji: "Unlinked airing" },
+                  coverImage: { large: "https://img.test/cover.jpg" },
+                  airingSchedule: {
+                    nodes: [{ airingAt: 1_800_000_000, episode: 3 }],
                   },
-                ],
-              },
+                },
+              ],
             },
-          }),
-          { status: 200 },
-        ),
+          },
+        }),
+        { status: 200 },
       ),
     );
+    vi.stubGlobal("fetch", fetchMock);
 
-    await expect(fetchLiveWeeklySchedule()).resolves.toMatchObject([
+    await expect(fetchAniListMediaByIds([200])).resolves.toMatchObject([
       {
         mal_id: -200,
+        anilist_id: 200,
         title: "Unlinked airing",
-        next_airing_episode: 3,
+        airing_schedule: [{ airingAt: 1_800_000_000, episode: 3 }],
       },
     ]);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.query).toContain("id_in: $ids");
+    expect(body.variables).toEqual({ ids: [200] });
   });
 
   it("keeps AniList results even when they have no linked MAL ID", async () => {

@@ -3,446 +3,295 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="theme-color" content="#f6f5f2" />
         <title>AniTrack - Live Anime Tracker</title>
+        <script>
+            // Apply the saved or system theme before first paint.
+            (function () {
+                var saved = null;
+                try { saved = localStorage.getItem("theme"); } catch (e) {}
+                var dark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+                document.documentElement.classList.toggle("dark", dark);
+                document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#0c0c0e" : "#f6f5f2");
+            })();
+        </script>
+        <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23de205a'/%3E%3Cpath d='M17 48 29 15h6l12 33h-7l-2.6-7.5H26.6L24 48zm11.5-13.5h7L32 23.8z' fill='%23fff'/%3E%3C/svg%3E" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            rel="stylesheet"
+            href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&family=Unbounded:wght@500;600;700&display=swap"
+        />
+        <link
+            rel="stylesheet"
+            href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@700;900&display=swap&text=%E6%9C%88%E7%81%AB%E6%B0%B4%E6%9C%A8%E9%87%91%E5%9C%9F%E6%97%A5%E6%94%BE%E9%80%81%E4%B8%AD%E6%AC%A1%E5%9B%9E%E4%BB%8A%E9%80%B1%E7%A9%BA"
+        />
         <link rel="stylesheet" href="./styles.css" />
     </head>
-    <body class="bg-darkBg text-slate-100 min-h-screen">
-        <!-- Dual-Option Landing Page -->
-        <div
-            id="loginView"
-            class="min-h-screen flex items-center justify-center px-4 py-12 hidden"
-        >
-            <div
-                class="max-w-4xl w-full bg-darkCard border border-darkBorder rounded-3xl p-8 sm:p-12 shadow-2xl relative overflow-hidden"
-            >
-                <div
-                    class="absolute -right-32 -top-32 w-64 h-64 bg-brand-500/10 rounded-full blur-3xl"
-                ></div>
-
-                <div class="text-center max-w-xl mx-auto mb-12">
-                    <h1
-                        class="text-4xl font-black gradient-text bg-gradient-to-r from-brand-400 to-indigo-400 tracking-tight"
-                    >
-                        AniTrack
-                    </h1>
-                    <p class="text-xs text-slate-400 mt-2 font-semibold">
-                        The localized anime broadcast calendar and progress
-                        tracking dashboard.
-                    </p>
-                </div>
-
-                <div
-                    class="grid grid-cols-1 md:grid-cols-2 gap-8 divide-y md:divide-y-0 md:divide-x divide-darkBorder/60"
-                >
-                    <!-- Option 1: Sync AniList -->
-                    <div
-                        class="pb-8 md:pb-0 md:pr-8 flex flex-col justify-between"
-                    >
-                        <div>
-                            <span
-                                class="text-[9px] uppercase font-black tracking-wider text-brand-400 bg-brand-500/10 px-2.5 py-1 rounded"
-                                >Live Sync</span
-                            >
-                            <h2 class="text-xl font-extrabold text-white mt-3">
-                                Sync your AniList account
-                            </h2>
-                            <p
-                                class="text-xs text-slate-400 mt-1.5 leading-relaxed font-semibold"
-                            >
-                                Enter a public AniList username to sync your
-                                "Watching" list, local broadcast calendar, and
-                                live countdowns automatically.
-                            </p>
-                        </div>
-                        <form id="anilistForm" class="mt-6 space-y-3">
-                            <label for="usernameInput" class="sr-only">AniList username</label>
-                            <input
-                                id="usernameInput"
-                                type="text"
-                                autocomplete="username"
-                                placeholder="AniList Username"
-                                class="w-full bg-slate-900 border border-darkBorder text-slate-100 rounded-xl px-4 py-3.5 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500"
-                                required
-                            />
-                            <button
-                                id="anilistSyncBtn"
-                                type="submit"
-                                class="w-full bg-brand-500 hover:bg-brand-600 disabled:opacity-60 text-white py-3.5 rounded-xl font-bold transition-all text-xs"
-                            >
-                                Sync AniList Account
-                            </button>
-                            <p id="loginNotice" class="text-xs text-rose-300 min-h-[1rem]" role="status" aria-live="polite"></p>
-                        </form>
-                    </div>
-
-                    <!-- Option 2: Guest Mode -->
-                    <div
-                        class="pt-8 md:pt-0 md:pl-8 flex flex-col justify-between"
-                    >
-                        <div>
-                            <span
-                                class="text-[9px] uppercase font-black tracking-wider text-cyan-400 bg-cyan-500/10 px-2.5 py-1 rounded"
-                                >Standalone</span
-                            >
-                            <h2 class="text-xl font-extrabold text-white mt-3">
-                                Use without an account
-                            </h2>
-                            <p
-                                class="text-xs text-slate-400 mt-1.5 leading-relaxed font-semibold"
-                            >
-                                Search anime, track weekly episodes, and keep a
-                                custom watchlist saved locally in your browser.
-                            </p>
-                        </div>
-                        <div class="mt-6">
-                            <button
-                                id="demoBtn"
-                                class="w-full bg-slate-800 hover:bg-slate-700 text-slate-100 py-3.5 rounded-xl font-bold transition-all text-xs border border-darkBorder"
-                            >
-                                Use Guest Mode
-                            </button>
-                        </div>
-                    </div>
-                </div>
+    <body class="min-h-screen">
+        <!-- ============ Landing ============ -->
+        <div id="loginView" class="min-h-screen flex flex-col hidden">
+            <div class="max-w-6xl w-full mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
+                <span class="flex items-center gap-2.5">
+                    <span class="stamp w-7 h-7 text-[11px]" aria-hidden="true">放送</span>
+                    <span class="font-display font-semibold text-[15px] tracking-tight">anitrack</span>
+                </span>
+                <button type="button" data-action="toggle-theme" class="btn-icon" aria-label="Toggle light and dark mode">
+                    <svg class="w-4 h-4 dark:hidden" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M7.455 2.004a.75.75 0 0 1 .26.77 7 7 0 0 0 9.958 7.967.75.75 0 0 1 1.067.853A8.5 8.5 0 1 1 6.647 1.921a.75.75 0 0 1 .808.083Z" clip-rule="evenodd"/></svg>
+                    <svg class="w-4 h-4 hidden dark:block" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 2a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 10 2Zm0 13a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 10 15Zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm5.657-1.596a.75.75 0 1 0-1.061-1.06l-1.061 1.06a.75.75 0 0 0 1.06 1.061l1.062-1.06Zm-9.193 9.192a.75.75 0 1 0-1.06-1.06l-1.061 1.06a.75.75 0 0 0 1.06 1.061l1.061-1.06ZM18 10a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 18 10ZM5 10a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 5 10Zm9.596 5.657a.75.75 0 0 0 1.06-1.06l-1.06-1.061a.75.75 0 1 0-1.061 1.06l1.06 1.061ZM5.404 6.464a.75.75 0 0 0 1.06-1.06l-1.06-1.061a.75.75 0 1 0-1.061 1.06l1.06 1.061Z"/></svg>
+                </button>
             </div>
+
+            <main class="flex-1 flex items-center">
+                <div class="max-w-6xl w-full mx-auto px-5 sm:px-8 py-12 grid lg:grid-cols-[1.1fr_1fr] gap-12 lg:gap-16 items-center animate-fade-in">
+                    <div>
+                        <p class="text-sm font-semibold text-accent">Live anime tracker</p>
+                        <h1 class="mt-4 font-display font-semibold tracking-tight leading-[1.02] text-[2.6rem] sm:text-6xl">
+                            Every simulcast,<br />on your clock.
+                        </h1>
+                        <p class="mt-6 max-w-md text-base text-muted leading-relaxed">
+                            AniTrack converts Japanese broadcast times to your
+                            timezone, counts down to the next episode, and
+                            tells you exactly how far behind you are.
+                        </p>
+                        <dl class="mt-10 grid grid-cols-3 max-w-md border-t border-line">
+                            <div class="pt-4 pr-4">
+                                <dt class="text-xs text-subtle">Calendar</dt>
+                                <dd class="mt-1 text-sm font-semibold">Local times</dd>
+                            </div>
+                            <div class="pt-4 px-4 border-l border-line">
+                                <dt class="text-xs text-subtle">Countdowns</dt>
+                                <dd class="mt-1 text-sm font-semibold">To the second</dd>
+                            </div>
+                            <div class="pt-4 pl-4 border-l border-line">
+                                <dt class="text-xs text-subtle">Progress</dt>
+                                <dd class="mt-1 text-sm font-semibold">From AniList</dd>
+                            </div>
+                        </dl>
+                    </div>
+
+                    <div class="space-y-4">
+                        <!-- Option 1: Sync AniList -->
+                        <div class="panel p-6 sm:p-7">
+                            <h2 class="text-lg font-bold tracking-tight">Sync your AniList</h2>
+                            <p class="text-sm text-muted mt-1.5 leading-relaxed">
+                                Enter a public username to load your Watching
+                                and Rewatching lists.
+                            </p>
+                            <form id="anilistForm" class="mt-5 flex flex-col sm:flex-row gap-2.5">
+                                <label for="usernameInput" class="sr-only">AniList username</label>
+                                <input id="usernameInput" type="text" autocomplete="username" placeholder="AniList username" class="field sm:flex-1" required />
+                                <button id="anilistSyncBtn" type="submit" class="btn-primary px-5">Sync list</button>
+                            </form>
+                            <p id="loginNotice" class="text-xs text-accent mt-2.5 min-h-[1rem]" role="status" aria-live="polite"></p>
+                        </div>
+
+                        <!-- Option 2: Guest Mode -->
+                        <div class="panel p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center gap-4 justify-between">
+                            <div>
+                                <h2 class="text-lg font-bold tracking-tight">No account?</h2>
+                                <p class="text-sm text-muted mt-1.5 leading-relaxed">
+                                    Build a watchlist saved in this browser.
+                                </p>
+                            </div>
+                            <button id="demoBtn" class="btn-secondary shrink-0">Use guest mode</button>
+                        </div>
+                    </div>
+                </div>
+            </main>
         </div>
 
-        <!-- Main Application Dashboard view -->
-        <div id="dashboardView" class="max-w-7xl mx-auto px-4 py-6 hidden">
-            <header
-                class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-darkBorder pb-6"
-            >
-                <div class="flex items-center gap-3">
-                    <div id="userProfile" class="flex items-center gap-3">
-                        <!-- Dynamic Profile Injection -->
+        <!-- ============ Dashboard ============ -->
+        <div id="dashboardView" class="hidden">
+            <header class="sticky top-0 z-40 border-b border-line bg-canvas/90 backdrop-blur-md">
+                <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+                    <div class="flex items-center gap-4 min-w-0">
+                        <span class="flex items-center gap-2.5 shrink-0">
+                            <span class="stamp w-7 h-7 text-[11px]" aria-hidden="true">放送</span>
+                            <span class="font-display font-semibold text-[15px] tracking-tight hidden sm:inline">anitrack</span>
+                        </span>
+                        <span class="h-5 w-px bg-line"></span>
+                        <div id="userProfile" class="flex items-center gap-2.5 min-w-0">
+                            <!-- Dynamic Profile Injection -->
+                        </div>
                     </div>
-                </div>
-                <div class="flex items-center gap-3 w-full sm:w-auto">
-                    <span
-                        id="currentTimeZone"
-                        class="text-xs text-slate-400 font-semibold"
-                    ></span>
-                    <button
-                        id="refreshSyncBtn"
-                        type="button"
-                        class="text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 px-3.5 py-2 rounded-xl transition-all font-bold border border-darkBorder"
-                    >Refresh</button>
-                    <button
-                        id="logoutBtn"
-                        type="button"
-                        class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-xl transition-all font-bold ml-auto sm:ml-0"
-                    >
-                        Switch Account
-                    </button>
+                    <div class="flex items-center gap-2">
+                        <span id="currentTimeZone" class="hidden md:inline text-xs text-subtle mr-2"></span>
+                        <button id="refreshSyncBtn" type="button" class="btn-icon" aria-label="Refresh" title="Refresh">
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4" aria-hidden="true"><path fill-rule="evenodd" d="M15.31 11.42a5.5 5.5 0 0 1-9.2 2.47l-.9-.9h2.04a.75.75 0 0 0 0-1.5H3.75a.75.75 0 0 0-.75.75v3.5a.75.75 0 0 0 1.5 0v-2.03l.9.9a7 7 0 0 0 11.71-3.13.75.75 0 1 0-1.45-.39Zm-10.62-2.84a5.5 5.5 0 0 1 9.2-2.47l.9.9h-2.04a.75.75 0 0 0 0 1.5h3.5A.75.75 0 0 0 17 7.76v-3.5a.75.75 0 0 0-1.5 0v2.03l-.9-.9A7 7 0 0 0 2.89 8.52a.75.75 0 0 0 1.45.39Z" clip-rule="evenodd"/></svg>
+                        </button>
+                        <button type="button" data-action="toggle-theme" class="btn-icon" aria-label="Toggle light and dark mode" title="Toggle theme">
+                            <svg class="w-4 h-4 dark:hidden" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M7.455 2.004a.75.75 0 0 1 .26.77 7 7 0 0 0 9.958 7.967.75.75 0 0 1 1.067.853A8.5 8.5 0 1 1 6.647 1.921a.75.75 0 0 1 .808.083Z" clip-rule="evenodd"/></svg>
+                            <svg class="w-4 h-4 hidden dark:block" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 2a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 10 2Zm0 13a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 10 15Zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm5.657-1.596a.75.75 0 1 0-1.061-1.06l-1.061 1.06a.75.75 0 0 0 1.06 1.061l1.062-1.06Zm-9.193 9.192a.75.75 0 1 0-1.06-1.06l-1.061 1.06a.75.75 0 0 0 1.06 1.061l1.061-1.06ZM18 10a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 18 10ZM5 10a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 5 10Zm9.596 5.657a.75.75 0 0 0 1.06-1.06l-1.06-1.061a.75.75 0 1 0-1.061 1.06l1.06 1.061ZM5.404 6.464a.75.75 0 0 0 1.06-1.06l-1.06-1.061a.75.75 0 1 0-1.061 1.06l1.06 1.061Z"/></svg>
+                        </button>
+                        <button id="logoutBtn" type="button" class="btn-secondary py-2 px-3.5 text-xs">
+                            <span>Switch<span class="hidden sm:inline"> account</span></span>
+                        </button>
+                    </div>
                 </div>
             </header>
 
-            <div
-                id="dashboardNotice"
-                class="hidden mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100"
-                role="status"
-                aria-live="polite"
-            >
-                <span id="dashboardNoticeText" class="min-w-[12rem] flex-1"></span>
-                <button
-                    id="dashboardRetryBtn"
-                    class="hidden shrink-0 whitespace-nowrap rounded-lg bg-amber-500/20 px-3 py-2 font-bold hover:bg-amber-500/30"
-                    type="button"
-                >Retry sync</button>
-                <button
-                    id="dashboardGuestBtn"
-                    class="hidden shrink-0 whitespace-nowrap rounded-lg bg-slate-700 px-3 py-2 font-bold hover:bg-slate-600"
-                    type="button"
-                >Use Guest Mode</button>
-            </div>
-
-            <!-- Guest Search & Add Area (Only visible in Guest Mode) -->
-            <div
-                id="guestSearchArea"
-                class="mt-8 bg-darkCard border border-darkBorder p-5 rounded-2xl hidden"
-            >
-                <h3 class="text-xs font-extrabold text-white">
-                    Add anime to your local watchlist
-                </h3>
-                <p class="text-[11px] text-slate-400 mt-1 font-semibold">
-                    Online search uses AniList. If your browser blocks it, add
-                    a show manually below; your watchlist and progress stay in
-                    this browser.
-                </p>
-                <form id="guestSearchForm" class="mt-4 flex gap-3">
-                    <label for="guestSearchInput" class="sr-only">Search anime</label>
-                    <input
-                        id="guestSearchInput"
-                        type="search"
-                        placeholder="Search online (e.g. Frieren, Chainsaw Man...)"
-                        class="flex-1 bg-slate-900 border border-darkBorder text-slate-100 rounded-xl px-4 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500"
-                    />
-                    <button
-                        id="guestSearchBtn"
-                        type="submit"
-                        class="bg-brand-500 hover:bg-brand-600 disabled:opacity-60 text-white px-5 py-2.5 rounded-xl font-bold text-xs transition-all"
-                    >
-                        Search
-                    </button>
-                </form>
+            <main class="max-w-7xl mx-auto px-4 sm:px-6 pb-20">
                 <div
-                    id="searchResultsContainer"
-                    class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4 hidden"
+                    id="dashboardNotice"
+                    class="hidden mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-[13px] text-amber-900 dark:text-amber-100"
+                    role="status"
+                    aria-live="polite"
                 >
-                    <!-- Dynamically loaded search results -->
+                    <span id="dashboardNoticeText" class="min-w-[12rem] flex-1"></span>
+                    <button id="dashboardRetryBtn" class="hidden shrink-0 whitespace-nowrap rounded-md bg-amber-500/15 px-3 py-1.5 font-semibold hover:bg-amber-500/25" type="button">Retry sync</button>
+                    <button id="dashboardGuestBtn" class="hidden shrink-0 whitespace-nowrap rounded-md bg-fg/5 px-3 py-1.5 font-semibold hover:bg-fg/10" type="button">Use guest mode</button>
                 </div>
-                <form id="offlineAnimeForm" class="mt-5 border-t border-darkBorder pt-4">
-                    <h4 class="text-xs font-bold text-slate-200">Add without an API</h4>
-                    <div class="mt-3 flex flex-col sm:flex-row gap-3">
-                        <label for="offlineAnimeTitle" class="sr-only">Anime title</label>
-                        <input
-                            id="offlineAnimeTitle"
-                            type="text"
-                            maxlength="120"
-                            placeholder="Anime title"
-                            class="flex-1 bg-slate-900 border border-darkBorder text-slate-100 rounded-xl px-4 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500"
-                            required
-                        />
-                        <label for="offlineAnimeEpisodes" class="sr-only">Episode count, optional</label>
-                        <input
-                            id="offlineAnimeEpisodes"
-                            type="number"
-                            min="1"
-                            max="9999"
-                            placeholder="Episodes (optional)"
-                            class="w-full sm:w-40 bg-slate-900 border border-darkBorder text-slate-100 rounded-xl px-4 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500"
-                        />
-                        <button
-                            id="offlineAnimeAddBtn"
-                            type="submit"
-                            class="bg-slate-800 hover:bg-slate-700 text-slate-100 px-5 py-2.5 rounded-xl border border-darkBorder font-bold text-xs transition-all"
-                        >Add show</button>
+
+                <!-- Up Next spotlight (rendered by script) -->
+                <section id="spotlight" class="hidden mt-6" aria-label="Next episode"></section>
+
+                <!-- Guest Search & Add Area (Only visible in Guest Mode) -->
+                <div id="guestSearchArea" class="panel mt-6 p-4 sm:p-5 hidden">
+                    <form id="guestSearchForm" class="flex gap-2.5">
+                        <label for="guestSearchInput" class="sr-only">Search anime</label>
+                        <div class="relative flex-1">
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-subtle" aria-hidden="true"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.45 4.39l3.08 3.08a.75.75 0 1 1-1.06 1.06l-3.08-3.08A7 7 0 0 1 2 9Z" clip-rule="evenodd"/></svg>
+                            <input id="guestSearchInput" type="search" placeholder="Search anime to add…" class="field pl-10" />
+                        </div>
+                        <button id="guestSearchBtn" type="submit" class="btn-primary">Search</button>
+                    </form>
+                    <div id="searchResultsContainer" class="grid grid-cols-1 md:grid-cols-2 gap-2 mt-3 hidden">
+                        <!-- Dynamically loaded search results -->
                     </div>
-                </form>
-            </div>
-
-            <!-- Weekly Calendar Area -->
-            <section class="mt-8">
-                <h2 class="text-lg font-black text-white">
-                    Broadcast Schedule
-                </h2>
-                <div
-                    id="calendarDaysGrid"
-                    class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7 gap-4 mt-4"
-                >
-                    <!-- Days inject here -->
+                    <details class="mt-3 group">
+                        <summary class="cursor-pointer list-none text-xs text-subtle hover:text-fg transition-colors inline-flex items-center gap-1">
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5 transition-transform group-open:rotate-90" aria-hidden="true"><path fill-rule="evenodd" d="M7.2 14.8a.75.75 0 0 1 0-1.06L10.94 10 7.2 6.26a.75.75 0 1 1 1.06-1.06l4.27 4.27a.75.75 0 0 1 0 1.06L8.26 14.8a.75.75 0 0 1-1.06 0Z" clip-rule="evenodd"/></svg>
+                            Add a show manually
+                        </summary>
+                        <form id="offlineAnimeForm" class="mt-3 flex flex-col sm:flex-row gap-2.5">
+                            <label for="offlineAnimeTitle" class="sr-only">Anime title</label>
+                            <input id="offlineAnimeTitle" type="text" maxlength="120" placeholder="Title" class="field sm:flex-1" required />
+                            <label for="offlineAnimeEpisodes" class="sr-only">Episode count, optional</label>
+                            <input id="offlineAnimeEpisodes" type="number" min="1" max="9999" placeholder="Episodes (optional)" class="field sm:w-44" />
+                            <button id="offlineAnimeAddBtn" type="submit" class="btn-secondary">Add</button>
+                        </form>
+                    </details>
                 </div>
-            </section>
 
-            <!-- Tracking Watchlist Area -->
-            <section class="mt-12">
-                <!-- Guest Statistics Dashboard (Only visible in Guest Mode) -->
-                <div
-                    id="guestStatsBar"
-                    class="grid grid-cols-3 gap-4 mb-6 hidden"
-                >
-                    <div
-                        class="bg-darkCard/40 border border-darkBorder p-4 rounded-2xl text-center"
-                    >
-                        <span
-                            class="text-[9px] text-slate-500 uppercase tracking-wider font-extrabold"
-                            >Tracked Shows</span
-                        >
-                        <div
-                            id="statTrackedCount"
-                            class="text-sm font-black text-white mt-1"
-                        >
-                            0
+                <!-- Weekly timetable -->
+                <section class="mt-12">
+                    <div class="flex items-baseline justify-between gap-4">
+                        <h2 class="font-display text-xl font-semibold tracking-tight">This week</h2>
+                        <span class="text-xs text-subtle">Your local time</span>
+                    </div>
+                    <div class="panel mt-4 overflow-x-auto">
+                        <div id="calendarDaysGrid" class="grid grid-cols-7 min-w-[56rem] divide-x divide-line">
+                            <!-- Days inject here -->
                         </div>
                     </div>
-                    <div
-                        class="bg-darkCard/40 border border-darkBorder p-4 rounded-2xl text-center"
-                    >
-                        <span
-                            class="text-[9px] text-slate-500 uppercase tracking-wider font-extrabold"
-                            >Episodes Watched</span
-                        >
-                        <div
-                            id="statWatchedCount"
-                            class="text-sm font-black text-white mt-1"
-                        >
-                            0
+                </section>
+
+                <!-- Watchlist -->
+                <section class="mt-14">
+                    <div class="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-4">
+                        <div>
+                            <h2 class="font-display text-xl font-semibold tracking-tight">Watching</h2>
+                            <p id="totalBehindCount" class="text-sm text-muted mt-1">You're all caught up.</p>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <label for="sortSelect" class="sr-only">Sort watchlist</label>
+                            <select id="sortSelect" class="field w-auto py-2 pr-9 text-[13px] font-medium">
+                                <option value="countdown">Next episode</option>
+                                <option value="score">Score</option>
+                                <option value="title">A–Z</option>
+                                <option value="progress">Most behind</option>
+                            </select>
+                            <label for="airingFilter" class="sr-only">Filter by airing status</label>
+                            <select id="airingFilter" class="field w-auto py-2 pr-9 text-[13px] font-medium">
+                                <option value="all">All</option>
+                                <option value="airing">Airing</option>
+                                <option value="finished">Finished</option>
+                            </select>
                         </div>
                     </div>
-                    <div
-                        class="bg-darkCard/40 border border-darkBorder p-4 rounded-2xl text-center"
-                    >
-                        <span
-                            class="text-[9px] text-slate-500 uppercase tracking-wider font-extrabold"
-                            >Completed Series</span
-                        >
-                        <div
-                            id="statCompletedCount"
-                            class="text-sm font-black text-white mt-1"
-                        >
-                            0
+
+                    <!-- Guest Statistics (Only visible in Guest Mode) -->
+                    <dl id="guestStatsBar" class="mt-5 grid grid-cols-3 border-y border-line hidden">
+                        <div class="py-3 pr-4">
+                            <dt class="text-xs text-subtle">Tracked</dt>
+                            <dd id="statTrackedCount" class="font-mono text-lg font-semibold mt-0.5">0</dd>
                         </div>
-                    </div>
-                </div>
+                        <div class="py-3 px-4 border-l border-line">
+                            <dt class="text-xs text-subtle">Episodes watched</dt>
+                            <dd id="statWatchedCount" class="font-mono text-lg font-semibold mt-0.5">0</dd>
+                        </div>
+                        <div class="py-3 pl-4 border-l border-line">
+                            <dt class="text-xs text-subtle">Completed</dt>
+                            <dd id="statCompletedCount" class="font-mono text-lg font-semibold mt-0.5">0</dd>
+                        </div>
+                    </dl>
 
-                <div
-                    class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
-                >
-                    <div>
-                        <h2 class="text-lg font-black text-white">
-                            My Watching List
-                        </h2>
-                        <p
-                            id="totalBehindCount"
-                            class="text-xs text-slate-400 font-semibold mt-0.5"
-                        >
-                            Behind by 0 episodes
-                        </p>
+                    <div id="watchlistEmptyState" class="hidden flex flex-col items-center justify-center py-20 text-center border border-dashed border-line rounded-2xl mt-6">
+                        <div class="font-jp font-black text-4xl text-line" aria-hidden="true">空</div>
+                        <h3 id="watchlistEmptyTitle" class="font-semibold text-base mt-3">Your watchlist is empty</h3>
+                        <p id="watchlistEmptyText" class="text-sm text-muted max-w-sm mt-1">Search above to add shows.</p>
                     </div>
-                    <div class="flex items-center gap-3 w-full sm:w-auto">
-                        <label for="sortSelect" class="sr-only">Sort watchlist</label>
-                        <select
-                            id="sortSelect"
-                            class="bg-darkCard border border-darkBorder text-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none"
-                        >
-                            <option value="countdown">
-                                Sort: Next Episode
-                            </option>
-                            <option value="score">Sort: Score</option>
-                            <option value="title">Sort: Alphabetical</option>
-                            <option value="progress">Sort: Most Behind</option>
-                        </select>
-                        <label for="airingFilter" class="sr-only">Filter by airing status</label>
-                        <select
-                            id="airingFilter"
-                            class="bg-darkCard border border-darkBorder text-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none"
-                        >
-                            <option value="all">Status: All</option>
-                            <option value="airing">Status: Airing</option>
-                            <option value="finished">Status: Completed</option>
-                        </select>
+
+                    <div id="animeGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-4 sm:gap-x-5 gap-y-8 mt-6">
+                        <!-- Cards inject here -->
                     </div>
-                </div>
-
-                <div
-                    id="watchlistEmptyState"
-                    class="hidden flex flex-col items-center justify-center py-20 text-center border border-dashed border-darkBorder rounded-3xl mt-6"
-                >
-                    <h3 id="watchlistEmptyTitle" class="font-extrabold text-sm text-slate-300">
-                        Your watchlist is empty
-                    </h3>
-                    <p id="watchlistEmptyText" class="text-xs text-slate-500 max-w-sm mt-1">
-                        Try resetting your filters or search the database to add
-                        shows.
-                    </p>
-                </div>
-
-                <div
-                    id="animeGrid"
-                    class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-6 mt-6"
-                >
-                    <!-- Cards inject here -->
-                </div>
-                <div
-                    id="totalAnimeCount"
-                    class="text-center text-slate-500 text-[10px] mt-8 font-bold uppercase tracking-wider"
-                ></div>
-            </section>
+                    <div id="totalAnimeCount" class="text-center text-subtle text-xs mt-12"></div>
+                </section>
+            </main>
         </div>
 
-        <!-- Information Overlay Details Modal -->
+        <!-- ============ Details modal ============ -->
         <div
             id="detailsModal"
-            class="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex justify-center items-center p-4 z-50 hidden"
+            class="fixed inset-0 bg-black/60 backdrop-blur-sm flex justify-center items-center p-4 z-50 hidden"
             role="dialog"
             aria-modal="true"
             aria-labelledby="modalTitle"
             tabindex="-1"
         >
-            <div
-                class="bg-darkCard border border-darkBorder rounded-3xl max-w-2xl w-full p-6 relative max-h-[90vh] overflow-y-auto"
-            >
+            <div class="bg-surface border border-line rounded-2xl max-w-3xl w-full relative max-h-[90vh] overflow-y-auto shadow-2xl">
+                <div id="modalBanner" class="relative h-32 sm:h-40 overflow-hidden rounded-t-2xl bg-neutral-900">
+                    <img id="modalBannerImg" class="absolute inset-0 w-full h-full object-cover opacity-80 hidden" alt="" />
+                    <div class="absolute inset-0 bg-gradient-to-t from-surface to-transparent"></div>
+                </div>
                 <button
                     id="closeModalBtn"
                     type="button"
                     aria-label="Close anime details"
-                    class="absolute top-4 right-4 text-slate-400 hover:text-white font-bold text-sm"
+                    class="absolute top-3 right-3 z-10 w-8 h-8 rounded-lg bg-black/50 text-white/80 hover:text-white hover:bg-black/70 transition-colors flex items-center justify-center"
                 >
-                    ✕
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4" aria-hidden="true"><path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z"/></svg>
                 </button>
-                <div class="flex flex-col md:flex-row gap-6">
-                    <div class="w-full md:w-48 h-64 flex-shrink-0">
-                        <img
-                            id="modalPoster"
-                            class="w-full h-full object-cover rounded-2xl border border-darkBorder hidden"
-                            alt=""
-                        />
-                        <div id="modalPosterFallback" class="w-full h-full rounded-2xl border border-darkBorder bg-slate-900 flex items-center justify-center text-xs font-bold text-slate-500">No Poster</div>
+                <div class="px-6 sm:px-8 pb-8 -mt-16 relative flex flex-col sm:flex-row gap-6">
+                    <div class="w-32 sm:w-40 flex-shrink-0 aspect-[2/3]">
+                        <img id="modalPoster" class="w-full h-full object-cover rounded-xl ring-1 ring-line shadow-xl hidden" alt="" />
+                        <div id="modalPosterFallback" class="w-full h-full rounded-xl ring-1 ring-line bg-surface2 flex items-center justify-center text-xs text-subtle">No poster</div>
                     </div>
-                    <div class="flex-1">
-                        <div
-                            id="modalStatusBadge"
-                            class="inline-block text-[9px] font-black px-2.5 py-1 rounded-full mb-3"
-                        ></div>
-                        <h2
-                            id="modalTitle"
-                            class="text-xl font-extrabold text-white"
-                        ></h2>
-                        <h4
-                            id="modalTitleEnglish"
-                            class="text-xs text-slate-400 mt-1"
-                        ></h4>
-                        <p
-                            id="modalSynopsis"
-                            class="text-xs text-slate-300 mt-4 leading-relaxed"
-                        ></p>
-                        <div
-                            class="grid grid-cols-2 gap-4 mt-6 text-xs text-slate-400"
-                        >
-                            <div>
-                                <strong class="text-slate-200">Studio:</strong>
-                                <span id="modalStudio"></span>
-                            </div>
-                            <div>
-                                <strong class="text-slate-200"
-                                    >Broadcast:</strong
-                                >
-                                <span id="modalBroadcast"></span>
-                            </div>
-                            <div>
-                                <strong class="text-slate-200"
-                                    >Episodes:</strong
-                                >
-                                <span id="modalEpisodes"></span>
-                            </div>
-                            <div>
-                                <strong class="text-slate-200">Season:</strong>
-                                <span id="modalSeason"></span>
-                            </div>
-                            <div>
-                                <strong class="text-slate-200">Score:</strong>
-                                ⭐ <span id="modalScore"></span>
-                            </div>
+                    <div class="flex-1 min-w-0 sm:pt-16">
+                        <div class="flex flex-wrap items-center gap-3 text-xs">
+                            <span id="modalStatusBadge"></span>
+                            <span class="text-muted">★ <span id="modalScore" class="font-semibold text-fg"></span></span>
                         </div>
-                        <div
-                            id="modalGenres"
-                            class="flex flex-wrap gap-1.5 mt-6"
-                        ></div>
-                        <div class="mt-6 flex gap-3">
-                            <a
-                                id="modalTrailerBtn"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                class="bg-red-600 hover:bg-red-700 text-white text-xs px-4 py-2.5 rounded-xl font-bold"
-                                >Watch Trailer</a
-                            >
-                            <a
-                                id="modalMalLink"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-4 py-2.5 rounded-xl font-bold"
-                                >AniList Page</a
-                            >
+                        <h2 id="modalTitle" class="font-display text-2xl font-semibold mt-2 tracking-tight leading-tight"></h2>
+                        <h4 id="modalTitleEnglish" class="text-sm text-muted mt-1"></h4>
+                        <dl class="grid grid-cols-2 gap-x-6 gap-y-3 mt-5 text-sm border-t border-line pt-4">
+                            <div><dt class="text-xs text-subtle">Broadcast</dt><dd id="modalBroadcast" class="font-medium mt-0.5"></dd></div>
+                            <div><dt class="text-xs text-subtle">Studio</dt><dd id="modalStudio" class="font-medium mt-0.5 truncate"></dd></div>
+                            <div><dt class="text-xs text-subtle">Episodes</dt><dd id="modalEpisodes" class="font-medium mt-0.5"></dd></div>
+                            <div><dt class="text-xs text-subtle">Season</dt><dd id="modalSeason" class="font-medium mt-0.5"></dd></div>
+                        </dl>
+                        <p id="modalSynopsis" class="text-sm text-muted mt-5 leading-relaxed"></p>
+                        <div id="modalGenres" class="flex flex-wrap gap-1.5 mt-5"></div>
+                        <div class="mt-6 flex flex-wrap gap-2.5">
+                            <a id="modalWatchLink" target="_blank" rel="noopener noreferrer" class="btn-primary">
+                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4" aria-hidden="true"><path d="M6.3 2.84A1.5 1.5 0 0 0 4 4.11v11.78a1.5 1.5 0 0 0 2.3 1.27l9.34-5.89a1.5 1.5 0 0 0 0-2.54L6.3 2.84Z"/></svg>
+                                Watch on Miruro
+                            </a>
+                            <a id="modalTrailerBtn" target="_blank" rel="noopener noreferrer" class="btn-secondary">
+                                Trailer
+                            </a>
+                            <a id="modalMalLink" target="_blank" rel="noopener noreferrer" class="btn-secondary">AniList page</a>
                         </div>
                     </div>
                 </div>

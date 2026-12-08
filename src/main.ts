@@ -98,9 +98,15 @@ function cacheDomElements() {
 }
 
 function initApp() {
+  window
+    .matchMedia("(prefers-color-scheme: dark)")
+    .addEventListener("change", (event) => {
+      if (!readStoredValue("theme")) applyTheme(event.matches);
+    });
+
   const timezoneStr = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (elements.currentTimeZone) {
-    elements.currentTimeZone.textContent = `🌐 ${timezoneStr}`;
+    elements.currentTimeZone.textContent = timezoneStr.replace(/_/g, " ");
   }
 
   clearLegacyStorage();
@@ -238,6 +244,29 @@ function initApp() {
     addOfflineAnime();
   });
   document.addEventListener("click", handleDelegatedClick);
+  document.addEventListener("change", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.dataset.action !== "set-progress") return;
+    const value = Math.floor(Number(input.value));
+    setProgress(Number(input.dataset.id), input.value.trim() === "" ? NaN : value);
+  });
+  document.addEventListener("keydown", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.dataset.action !== "set-progress") return;
+    if (event.key === "Enter") {
+      input.blur();
+    } else if (event.key === "Escape") {
+      const anime = animeWatchlist.find((a) => a.mal_id === Number(input.dataset.id));
+      input.value = String(anime?.episodes_watched_local ?? 0);
+      input.blur();
+    }
+  });
+  document.addEventListener("focusin", (event) => {
+    const input = event.target;
+    if (input instanceof HTMLInputElement && input.dataset.action === "set-progress") {
+      input.select();
+    }
+  });
 }
 
 function handleDelegatedClick(event: Event) {
@@ -261,6 +290,9 @@ function handleDelegatedClick(event: Event) {
       break;
     case "remove-anime":
       removeAnime(id);
+      break;
+    case "toggle-theme":
+      toggleTheme();
       break;
     case "add-search-result":
       addSearchedAnimeByIndex(Number(button.dataset.index));
@@ -326,25 +358,26 @@ async function executeGuestSearch() {
     container.innerHTML = "";
 
     if (results.length === 0) {
-      container.innerHTML = `<div class="col-span-2 text-center text-slate-500 text-xs py-4">No matching results found</div>`;
+      container.innerHTML = `<div class="md:col-span-2 text-center text-subtle text-sm py-6">No matching results found</div>`;
     } else {
       results.forEach((show, index) => {
         const row = document.createElement("div");
         row.className =
-          "flex items-center justify-between p-3 bg-slate-900 border border-darkBorder rounded-xl gap-3";
+          "flex items-center justify-between p-2 pr-2.5 rounded-xl hover:bg-surface2 transition-colors gap-3 animate-fade-in";
+        row.style.animationDelay = `${index * 40}ms`;
 
         const showTitle = show.title_english || show.title;
         const poster = getSafeHttpUrl(show.image_url);
 
         row.innerHTML = `
                     <div class="flex items-center gap-3 min-w-0">
-                        ${poster ? `<img src="${escapeHtml(poster)}" class="w-8 h-11 object-cover rounded pointer-events-none" alt="">` : `<span class="w-8 h-11 rounded bg-slate-800 flex-shrink-0"></span>`}
+                        ${poster ? `<img src="${escapeHtml(poster)}" class="w-9 h-[3.25rem] object-cover rounded-md ring-1 ring-line pointer-events-none flex-shrink-0" alt="">` : `<span class="w-9 h-[3.25rem] rounded-md bg-surface2 flex-shrink-0"></span>`}
                         <div class="min-w-0">
-                            <div class="text-xs font-bold text-white truncate leading-snug">${escapeHtml(showTitle)}</div>
-                            <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(show.status)} · ${show.episodes_total || "Unknown"} ep</div>
+                            <div class="text-sm font-semibold truncate leading-snug">${escapeHtml(showTitle)}</div>
+                            <div class="text-xs text-subtle mt-0.5">${escapeHtml(show.status)} · ${show.episodes_total || "?"} eps${show.season && show.season !== "TBA" ? ` · ${escapeHtml(show.season)}` : ""}</div>
                         </div>
                     </div>
-                    <button type="button" data-action="add-search-result" data-index="${index}" aria-label="Add ${escapeHtml(showTitle)} to watchlist" class="bg-brand-500 hover:bg-brand-600 px-3.5 py-1.5 rounded-lg text-[10px] font-black transition-all flex-shrink-0 text-white">Add</button>
+                    <button type="button" data-action="add-search-result" data-index="${index}" aria-label="Add ${escapeHtml(showTitle)} to watchlist" class="btn-secondary px-3 py-1.5 text-xs flex-shrink-0">Add</button>
                 `;
         container.appendChild(row);
       });
@@ -577,15 +610,52 @@ function renderUserHeader({ username, avatar, watchingCount }: any) {
     elements.userProfile.innerHTML = `
             ${
               avatarUrl
-                ? `<img class="h-9 w-9 rounded-full ring-2 ring-brand-500 bg-slate-900 object-cover" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(username)} avatar">`
-                : `<div class="h-9 w-9 rounded-full ring-2 ring-brand-500 bg-slate-900 flex items-center justify-center text-xs font-black text-brand-400" aria-hidden="true">${escapeHtml(username.slice(0, 1).toUpperCase())}</div>`
+                ? `<img class="h-7 w-7 rounded-full bg-surface2 object-cover flex-shrink-0" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(username)} avatar">`
+                : `<div class="h-7 w-7 rounded-full bg-surface2 border border-line flex items-center justify-center text-xs font-bold text-muted flex-shrink-0" aria-hidden="true">${escapeHtml(username.slice(0, 1).toUpperCase())}</div>`
             }
-            <div class="hidden sm:block">
-                <div class="text-sm font-extrabold text-white leading-none">${escapeHtml(username)}</div>
-                <div class="text-[10px] text-slate-400 mt-0.5">${watchingCount} Currently Tracking</div>
+            <div class="min-w-0 leading-tight">
+                <div class="text-sm font-semibold truncate">${escapeHtml(username)}</div>
+                <div class="text-[11px] text-subtle hidden sm:block">${watchingCount} watching</div>
             </div>
         `;
   }
+}
+
+const JP_DAY_NAMES = ["日", "月", "火", "水", "木", "金", "土"];
+
+function getUpcomingEpisode(anime: any, now = Date.now()): number | null {
+  const upcoming = getAiringSchedule(anime).find(
+    (entry) => entry.airingAt * 1000 > now,
+  );
+  return upcoming?.episode ?? null;
+}
+
+function getCountdownParts(diff: number) {
+  return {
+    days: Math.floor(diff / 86_400_000),
+    hours: Math.floor((diff / 3_600_000) % 24),
+    minutes: Math.floor((diff / 60_000) % 60),
+    seconds: Math.floor((diff / 1000) % 60),
+  };
+}
+
+function isAiringNow(anime: any, now = Date.now()): boolean {
+  return getAiringSchedule(anime).some((entry) => {
+    const time = entry.airingAt * 1000;
+    return time <= now && now - time < 90 * 60 * 1000;
+  });
+}
+
+function getLocalMinuteOfDay(anime: any): number {
+  const next = getNextAiringForAnime(anime);
+  if (!next) return Number.MAX_SAFE_INTEGER;
+  const date = new Date(next);
+  return date.getHours() * 60 + date.getMinutes();
+}
+
+function getShortSchedule(anime: any): string {
+  if (!anime.broadcast?.day) return "";
+  return `${String(anime.broadcast.day).slice(0, 3)} ${getLocalAiringTime(anime.broadcast)}`;
 }
 
 function getBehindEpisodes(anime: any): number | null {
@@ -597,21 +667,16 @@ function getBehindEpisodes(anime: any): number | null {
 
 function getBehindIndicatorData(anime: any) {
   const behindEpisodes = getBehindEpisodes(anime);
+  const base = "text-xs";
   if (behindEpisodes === null) {
-    return {
-      text: "❔ Release count unknown",
-      className: "text-[10px] font-extrabold text-slate-500",
-    };
+    return { text: "Release count unknown", className: `${base} text-subtle` };
   }
   if (behindEpisodes <= 0) {
-    return {
-      text: "✅ Up to date",
-      className: "text-[10px] font-extrabold text-emerald-400",
-    };
+    return { text: "Caught up", className: `${base} text-subtle` };
   }
   return {
-    text: `⚠️ ${behindEpisodes} ep behind`,
-    className: "text-[10px] font-extrabold text-rose-400",
+    text: `${behindEpisodes} new episode${behindEpisodes === 1 ? "" : "s"}`,
+    className: `${base} font-semibold text-accent`,
   };
 }
 
@@ -621,7 +686,10 @@ function updateBehindSummary(list = animeWatchlist) {
     (sum, anime) => sum + (getBehindEpisodes(anime) ?? 0),
     0,
   );
-  elements.totalBehindCount.textContent = `Behind by ${totalBehind} episode${totalBehind === 1 ? "" : "s"}`;
+  elements.totalBehindCount.textContent =
+    totalBehind === 0
+      ? "You're all caught up."
+      : `${totalBehind} episode${totalBehind === 1 ? "" : "s"} waiting for you.`;
 }
 
 function updateGuestStats() {
@@ -646,7 +714,7 @@ function updateGuestStats() {
     (sum, a) => sum + (a.episodes_watched_local || 0),
     0,
   );
-  if (watchedEl) watchedEl.textContent = String(totalWatched);
+  if (watchedEl) watchedEl.textContent = totalWatched.toLocaleString();
 
   const completedCount = animeWatchlist.filter((a) => {
     return a.episodes_total > 0 && a.episodes_watched_local >= a.episodes_total;
@@ -687,54 +755,119 @@ function renderCalendar() {
     const dayName = DAYS_OF_WEEK[dayNum];
     const isToday = todayIndex === dayNum;
 
-    const airingTodayAnime = animeWatchlist.filter((anime) => {
-      if (!anime.airing || !anime.broadcast || !anime.broadcast.day)
-        return false;
-      const calculatedLocalDay = getLocalAiringDay(anime.broadcast);
-      return calculatedLocalDay === dayNum;
-    });
+    const airingTodayAnime = animeWatchlist
+      .filter((anime) => {
+        if (!anime.airing || !anime.broadcast || !anime.broadcast.day)
+          return false;
+        return getLocalAiringDay(anime.broadcast) === dayNum;
+      })
+      .sort((a, b) => getLocalMinuteOfDay(a) - getLocalMinuteOfDay(b));
 
-    const dayCard = document.createElement("div");
-    const bgStyles = isToday
-      ? "border-brand-500/40 bg-gradient-to-b from-brand-500/10 to-darkCard"
-      : "border-darkBorder bg-darkCard/10";
+    const rows =
+      airingTodayAnime.length === 0
+        ? `<div class="px-2 py-2 text-xs text-subtle">—</div>`
+        : airingTodayAnime
+            .map(
+              (anime) => `
+                <button type="button" aria-label="Open details for ${escapeHtml(anime.title)}" data-action="open-details" data-id="${anime.mal_id}" class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-surface2 transition-colors">
+                    <div class="font-mono text-[11px] ${isAiringNow(anime) ? "text-accent" : "text-subtle"}">${isAiringNow(anime) ? "On air" : escapeHtml(getLocalAiringTime(anime.broadcast))}</div>
+                    <div class="text-[13px] font-medium leading-snug line-clamp-2 mt-0.5">${escapeHtml(anime.title)}</div>
+                </button>`,
+            )
+            .join("");
 
-    let animeRowsHtml = "";
-    if (airingTodayAnime.length === 0) {
-      animeRowsHtml = `<div class="text-[10px] text-slate-500 italic py-2">Nothing airing</div>`;
-    } else {
-      airingTodayAnime.forEach((anime) => {
-        const localTimeStr = getLocalAiringTime(anime.broadcast);
-        animeRowsHtml += `
-                    <button type="button" aria-label="Open details for ${escapeHtml(anime.title)}" data-action="open-details" data-id="${anime.mal_id}" class="w-full text-left p-2 rounded-xl bg-darkBg/60 border border-darkBorder hover:border-brand-500 hover:bg-brand-500/5 transition-all flex items-center gap-2 mt-2 group">
-                                    ${getSafeHttpUrl(anime.image_url) ? `<img src="${escapeHtml(getSafeHttpUrl(anime.image_url))}" class="w-7 h-9 rounded object-cover flex-shrink-0" alt="">` : `<span class="w-7 h-9 rounded bg-slate-800 flex-shrink-0"></span>`}
-                        <div class="min-w-0">
-                            <div class="text-[11px] font-bold text-slate-200 truncate leading-snug group-hover:text-brand-400 transition-colors">
-                                ${escapeHtml(anime.title)}
-                            </div>
-                            <div class="text-[9px] text-cyan-400 mt-0.5">⏰ ${escapeHtml(localTimeStr)}</div>
-                        </div>
-                    </button>
-                `;
-      });
-    }
-
-    dayCard.className = `p-4 rounded-2xl border ${bgStyles} flex flex-col justify-between transition-all`;
-    dayCard.innerHTML = `
-            <div>
-                <div class="flex items-center justify-between">
-                    <span class="text-xs font-extrabold uppercase tracking-wider ${isToday ? "text-brand-400" : "text-slate-400"}">${dayName.substring(0, 3)}</span>
-                    ${isToday ? `<span class="text-[9px] bg-brand-500 text-white px-2 py-0.5 rounded-full font-black uppercase">Today</span>` : ""}
-                </div>
-                <div class="mt-2">${animeRowsHtml}</div>
+    const dayColumn = document.createElement("div");
+    dayColumn.className = `flex flex-col min-h-[11rem] ${isToday ? "bg-accent/[0.04]" : ""}`;
+    dayColumn.innerHTML = `
+            <div class="px-3.5 py-2.5 flex items-baseline gap-2 border-b ${isToday ? "border-accent" : "border-line"}">
+                <span class="font-jp font-bold text-[15px] ${isToday ? "text-accent" : ""}">${JP_DAY_NAMES[dayNum]}</span>
+                <span class="text-xs font-semibold ${isToday ? "text-accent" : "text-muted"}">${dayName.substring(0, 3)}</span>
+                ${isToday ? `<span class="ml-auto text-[11px] font-semibold text-accent">Today</span>` : ""}
             </div>
+            <div class="p-1.5 space-y-0.5">${rows}</div>
         `;
-    calendarGrid.appendChild(dayCard);
+    calendarGrid.appendChild(dayColumn);
   });
+}
+
+function renderSpotlight() {
+  const spotlight = document.getElementById("spotlight");
+  if (!spotlight) return;
+
+  const now = Date.now();
+  const candidates = animeWatchlist
+    .filter((anime) => anime.airing && anime.broadcast?.day)
+    .map((anime) => ({ anime, next: getNextAiringForAnime(anime, now) }))
+    .filter((entry): entry is { anime: any; next: number } => Boolean(entry.next))
+    .sort((a, b) => a.next - b.next);
+  const pick = candidates[0]?.anime;
+  if (!pick) {
+    spotlight.classList.add("hidden");
+    spotlight.innerHTML = "";
+    spotlight.dataset.id = "";
+    return;
+  }
+
+  const banner = getSafeHttpUrl(pick.banner_image);
+  const poster = getSafeHttpUrl(pick.image_url);
+  const backdrop = banner || poster;
+  const episode = getUpcomingEpisode(pick, now);
+  const behind = getBehindEpisodes(pick) ?? 0;
+  const meta = [
+    getShortSchedule(pick),
+    pick.studio && pick.studio !== "Unknown Studio" ? pick.studio : "",
+  ].filter(Boolean);
+  const segment = (id: string, unit: string) =>
+    `<div><span id="${id}" class="text-4xl sm:text-5xl font-medium tracking-tight">00</span><span class="text-sm text-white/45 ml-1">${unit}</span></div>`;
+
+  spotlight.dataset.id = String(pick.mal_id);
+  spotlight.classList.remove("hidden");
+  spotlight.innerHTML = `
+        <div class="relative overflow-hidden rounded-2xl bg-neutral-950 text-white animate-fade-in">
+            ${
+              backdrop
+                ? `<img src="${escapeHtml(backdrop)}" alt="" class="absolute inset-0 w-full h-full object-cover ${banner ? "opacity-55" : "opacity-35 blur-2xl scale-110"}">`
+                : ""
+            }
+            <div class="absolute inset-0 bg-gradient-to-r from-black/90 via-black/65 to-black/10"></div>
+            <div class="relative p-5 sm:p-8 flex flex-col md:flex-row md:items-end md:justify-between gap-6">
+                <div class="flex gap-5 items-end min-w-0">
+                    ${
+                      poster
+                        ? `<button type="button" data-action="open-details" data-id="${pick.mal_id}" aria-label="Open details for ${escapeHtml(pick.title)}" class="hidden sm:block w-24 lg:w-28 flex-shrink-0 aspect-[2/3] rounded-lg overflow-hidden ring-1 ring-white/15">
+                            <img src="${escapeHtml(poster)}" alt="" class="w-full h-full object-cover">
+                          </button>`
+                        : ""
+                    }
+                    <div class="min-w-0">
+                        <p class="text-xs font-semibold text-white/60">
+                            Up next${episode ? ` · Episode ${episode}` : ""}${pick.rewatching ? " · Rewatching" : ""}
+                        </p>
+                        <h2 class="font-display font-semibold text-2xl sm:text-3xl mt-2 tracking-tight leading-tight line-clamp-2 max-w-2xl">
+                            <button type="button" data-action="open-details" data-id="${pick.mal_id}" class="text-left hover:underline decoration-white/30 underline-offset-4">${escapeHtml(pick.title)}</button>
+                        </h2>
+                        <p class="text-sm text-white/60 mt-2">
+                            ${escapeHtml(meta.join(" · "))}${behind > 0 ? `<span class="text-white/30"> · </span><span class="font-semibold text-white">${behind} new to watch</span>` : ""}
+                        </p>
+                    </div>
+                </div>
+                <div class="flex-shrink-0 font-mono tabular-nums">
+                    <div id="spotlight-countdown" class="flex items-baseline gap-4 sm:gap-5">
+                        ${segment("spot-days", "d")}
+                        ${segment("spot-hours", "h")}
+                        ${segment("spot-minutes", "m")}
+                        ${segment("spot-seconds", "s")}
+                    </div>
+                    <div id="spotlight-live" class="hidden text-3xl font-medium">On air now</div>
+                </div>
+            </div>
+        </div>
+    `;
 }
 
 function renderWatchlist() {
   renderCalendar();
+  renderSpotlight();
   updateGuestStats();
 
   const animeGrid = elements.animeGrid;
@@ -772,7 +905,7 @@ function renderWatchlist() {
   }
 
   if (elements.totalAnimeCount) {
-    elements.totalAnimeCount.textContent = `${filteredList.length} of ${animeWatchlist.length} anime matched`;
+    elements.totalAnimeCount.textContent = `${filteredList.length} of ${animeWatchlist.length} shows`;
   }
   updateBehindSummary(filteredList);
 
@@ -781,13 +914,13 @@ function renderWatchlist() {
     const isFilteredEmpty = animeWatchlist.length > 0;
     if (elements.watchlistEmptyTitle) {
       elements.watchlistEmptyTitle.textContent = isFilteredEmpty
-        ? "No matches found"
+        ? "No matches"
         : "Your watchlist is empty";
     }
     if (elements.watchlistEmptyText) {
       elements.watchlistEmptyText.textContent = isFilteredEmpty
-        ? "Try resetting your filters or search the database to add shows."
-        : "Search the database to add shows to your watchlist.";
+        ? "Try a different filter."
+        : "Search above to add shows.";
     }
     elements.watchlistEmptyState?.classList.remove("hidden");
     return;
@@ -798,130 +931,79 @@ function renderWatchlist() {
 
   const isGuestMode = readStoredValue("mal_guest_mode") === "true";
   const hasEditableProgress = isGuestMode;
+  const now = Date.now();
 
-  filteredList.forEach((anime) => {
-    const card = document.createElement("div");
-    card.className =
-      "flex flex-col rounded-2xl border border-darkBorder bg-darkCard/50 backdrop-blur-md overflow-hidden hover:border-brand-500/30 hover:shadow-lg transition-all duration-300 relative group";
+  filteredList.forEach((anime, index) => {
+    const card = document.createElement("article");
+    card.className = "group flex flex-col animate-fade-in";
+    card.style.animationDelay = `${Math.min(index, 12) * 25}ms`;
 
     const watched = anime.episodes_watched_local;
     const total = anime.episodes_total;
     const percentage = total > 0 ? Math.min((watched / total) * 100, 100) : 0;
     const behindIndicator = getBehindIndicatorData(anime);
+    const behindCount = getBehindEpisodes(anime) ?? 0;
+    const poster = getSafeHttpUrl(anime.image_url);
+    const hasCountdown = anime.airing && anime.broadcast?.day;
+    const upcomingEpisode = hasCountdown ? getUpcomingEpisode(anime, now) : null;
 
-    const hasBroadcast =
-      anime.broadcast &&
-      anime.broadcast.string &&
-      !anime.broadcast.string.toLowerCase().includes("tba");
-    const broadcastHtml = hasBroadcast
-      ? `<div class="text-[11px] text-cyan-400 font-bold mt-1.5 flex items-center gap-1">📅 <span>${escapeHtml(anime.broadcast.string)}</span></div>`
-      : "";
-
-    const totalText = total > 0 ? `${total} ep` : "? ep";
-
-    let middleBoxHtml = "";
-    if (anime.airing && anime.broadcast?.day) {
-      middleBoxHtml = `
-                <div class="mt-3 p-3 bg-darkBg/60 border border-darkBorder rounded-xl min-h-[3.75rem] flex flex-col justify-center">
-                    <span class="text-[9px] text-slate-500 uppercase tracking-wider font-extrabold">Next Episode</span>
-                    <div id="countdown-timer-${anime.mal_id}" class="text-xs font-black text-white tracking-wide mt-0.5">Calculating...</div>
-                </div>
-            `;
-    } else {
-      const genresHtml =
-        anime.genres && anime.genres.length > 0
-          ? `<div class="flex flex-wrap gap-1 mt-1">${anime.genres
-              .slice(0, 2)
-              .map(
-                (g: any) =>
-                  `<span class="text-[9px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded-md font-semibold">${escapeHtml(g.name || g)}</span>`,
-              )
-              .join("")}</div>`
-          : "";
-      const studioText =
-        anime.studio && anime.studio !== "Unknown Studio"
-          ? escapeHtml(anime.studio)
-          : "TBA";
-
-      middleBoxHtml = `
-                <div class="mt-3 p-3 bg-darkBg/30 border border-darkBorder/60 rounded-xl min-h-[3.75rem] flex flex-col justify-center">
-                    <span class="text-[9px] text-slate-500 uppercase tracking-wider font-extrabold">Studio</span>
-                    <div class="text-xs font-extrabold text-slate-300 truncate">🎬 ${studioText}</div>
-                    ${genresHtml}
-                </div>
-            `;
-    }
+    const metaParts = [
+      hasCountdown ? getShortSchedule(anime) : anime.status,
+      anime.score ? `★ ${anime.score.toFixed(1)}` : "",
+    ].filter(Boolean);
 
     const removeButtonHtml = isGuestMode
-      ? `      <button type="button" aria-label="Remove ${escapeHtml(anime.title)} from watchlist" data-action="remove-anime" data-id="${anime.mal_id}" class="absolute top-3 right-3 p-2 bg-slate-950/80 hover:bg-rose-600 hover:text-white text-rose-400 rounded-md transition-all z-10" title="Remove from Watchlist">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor" class="w-3.5 h-3.5">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
-                </svg>
-               </button>`
+      ? `<button type="button" aria-label="Remove ${escapeHtml(anime.title)} from watchlist" data-action="remove-anime" data-id="${anime.mal_id}" class="absolute top-2 right-2 z-10 w-7 h-7 flex items-center justify-center rounded-md bg-black/60 text-white/80 hover:bg-black/80 hover:text-white transition sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100" title="Remove">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5" aria-hidden="true"><path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z"/></svg>
+         </button>`
       : "";
 
-    let progressControlsHtml = "";
-    if (hasEditableProgress) {
-      progressControlsHtml = `
-                <div class="flex items-center justify-between gap-2 bg-slate-900/40 p-2 rounded-xl border border-darkBorder/40">
-                    <div class="text-xs font-bold text-slate-400 px-1">
-                        Watched: <span id="progress-text-${anime.mal_id}" class="text-white font-extrabold">${watched}</span> / ${totalText}
-                    </div>
-                    <div class="flex gap-1.5">
-                        <button type="button" aria-label="Decrease ${escapeHtml(anime.title)} progress" data-action="decrease-progress" data-id="${anime.mal_id}" data-total="${total}" ${watched <= 0 ? "disabled" : ""} class="w-8 h-8 bg-slate-800 hover:bg-slate-700 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-slate-300 rounded-lg font-black text-xs transition-all flex items-center justify-center shadow-md" title="Decrease Progress">
-                            <span>-1</span>
-                        </button>
-                        <button type="button" ${total > 0 && watched >= total ? "disabled" : ""} aria-label="Increase ${escapeHtml(anime.title)} progress" data-action="increase-progress" data-id="${anime.mal_id}" data-total="${total}" class="w-8 h-8 bg-brand-500 hover:bg-brand-600 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg font-black text-xs transition-all flex items-center justify-center shadow-md shadow-brand-500/10" title="Increase Progress">
-                            <span>+1</span>
-                        </button>
-                    </div>
-                </div>
-            `;
-    } else {
-      progressControlsHtml = `
-                <div class="flex items-center justify-between text-xs font-bold text-slate-400 px-1">
-                    <span>Watched: <span id="progress-text-${anime.mal_id}" class="text-white font-extrabold">${watched}</span> / ${totalText}</span>
-                </div>
-            `;
-    }
+    const posterStrip = hasCountdown
+      ? `<div class="absolute inset-x-0 bottom-0 bg-black/70 backdrop-blur-sm px-2.5 py-1.5 flex items-center justify-between gap-2 font-mono text-[11px] text-white pointer-events-none">
+            <span class="text-white/60">${upcomingEpisode ? `EP ${upcomingEpisode}` : "Next"}</span>
+            <span id="countdown-timer-${anime.mal_id}" class="tabular-nums">--</span>
+         </div>`
+      : "";
+
+    const controlsHtml = hasEditableProgress
+      ? `<div class="flex gap-1">
+            <button type="button" aria-label="Decrease ${escapeHtml(anime.title)} progress" data-action="decrease-progress" data-id="${anime.mal_id}" data-total="${total}" ${watched <= 0 ? "disabled" : ""} class="w-6 h-6 rounded-md border border-line text-muted hover:text-fg hover:bg-surface2 text-sm leading-none transition-colors disabled:opacity-40 disabled:cursor-not-allowed" title="Decrease progress">−</button>
+            <button type="button" ${total > 0 && watched >= total ? "disabled" : ""} aria-label="Increase ${escapeHtml(anime.title)} progress" data-action="increase-progress" data-id="${anime.mal_id}" data-total="${total}" class="w-6 h-6 rounded-md bg-accent text-white hover:bg-accent/90 text-sm leading-none transition-colors disabled:opacity-40 disabled:cursor-not-allowed" title="Increase progress">+</button>
+         </div>`
+      : "";
 
     card.innerHTML = `
-            <div class="h-40 relative overflow-hidden bg-slate-950">
-                <button type="button" data-action="open-details" data-id="${anime.mal_id}" aria-label="Open details for ${escapeHtml(anime.title)}" class="absolute inset-0 h-full w-full border-0 bg-transparent p-0">
-                    ${getSafeHttpUrl(anime.image_url) ? `<img src="${escapeHtml(getSafeHttpUrl(anime.image_url))}" alt="" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300">` : `<span class="block w-full h-full bg-slate-900"></span>`}
+            <div class="relative aspect-[2/3] rounded-xl overflow-hidden bg-surface2 ring-1 ring-line">
+                <button type="button" data-action="open-details" data-id="${anime.mal_id}" aria-label="Open details for ${escapeHtml(anime.title)}" class="absolute inset-0 h-full w-full">
+                    ${poster ? `<img src="${escapeHtml(poster)}" alt="" loading="lazy" class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]">` : `<span class="flex w-full h-full items-center justify-center font-display text-4xl text-subtle">${escapeHtml(anime.title.slice(0, 1))}</span>`}
                 </button>
-                <div class="absolute inset-0 bg-gradient-to-t from-darkCard via-transparent to-transparent pointer-events-none"></div>
                 ${removeButtonHtml}
-                <div class="absolute top-3 left-3 flex flex-wrap gap-1.5 pointer-events-none">
-                    <span class="text-[9px] font-black px-2.5 py-1 rounded-md tracking-wider uppercase ${anime.airing ? "bg-emerald-500 text-white" : "bg-slate-700 text-slate-300"}">
-                        ${escapeHtml(anime.airing ? "AIRING" : anime.status)}
-                    </span>
-                    ${anime.rewatching ? `<span class="text-[9px] font-black px-2.5 py-1 rounded-md tracking-wider uppercase bg-indigo-500 text-white">Rewatching</span>` : ""}
-                    ${
-                      anime.score
-                        ? `
-                        <span class="text-[9px] font-black px-2.5 py-1 rounded-md tracking-wider bg-yellow-500 text-slate-950">
-                            ⭐ ${anime.score.toFixed(1)}
-                        </span>
-                    `
-                        : ""
-                    }
+                <div class="absolute top-2 left-2 flex gap-1 pointer-events-none">
+                    ${behindCount > 0 ? `<span class="rounded-md bg-accent text-white text-[11px] font-bold px-1.5 py-0.5">+${behindCount}</span>` : ""}
+                    ${anime.rewatching ? `<span class="rounded-md bg-black/65 text-white text-[11px] font-semibold px-1.5 py-0.5">Rewatch</span>` : ""}
                 </div>
+                ${posterStrip}
             </div>
-            <div class="p-4 flex-1 flex flex-col justify-between">
-                <div>
-                    <h3 class="font-extrabold text-sm text-slate-100 line-clamp-1">
-                        <button type="button" data-action="open-details" data-id="${anime.mal_id}" class="text-left hover:text-brand-400" title="${escapeHtml(anime.title)}">${escapeHtml(anime.title)}</button>
-                    </h3>
-                    ${broadcastHtml}
-                    ${middleBoxHtml}
-                </div>
-                <div class="mt-3 border-t border-darkBorder/40 pt-3 space-y-2">
-                    ${progressControlsHtml}
-                    <div class="w-full bg-slate-900 rounded-full h-1 border border-darkBorder overflow-hidden">
-                        <div id="progress-bar-${anime.mal_id}" class="bg-gradient-to-r from-brand-500 to-cyan-500 h-1 rounded-full" style="width: ${percentage}%"></div>
+            <div class="pt-3 flex-1 flex flex-col">
+                <h3 class="text-sm font-semibold leading-snug line-clamp-2 min-h-[2.5rem]">
+                    <button type="button" data-action="open-details" data-id="${anime.mal_id}" class="text-left hover:text-accent transition-colors" title="${escapeHtml(anime.title)}">${escapeHtml(anime.title)}</button>
+                </h3>
+                <p class="text-xs text-muted mt-1 truncate">${escapeHtml(metaParts.join(" · "))}</p>
+                <div class="mt-auto pt-2.5">
+                    <div class="flex items-center gap-2.5">
+                        <div class="flex-1 h-[3px] rounded-full bg-line overflow-hidden">
+                            <div id="progress-bar-${anime.mal_id}" class="h-full rounded-full bg-accent transition-[width] duration-300" style="width: ${percentage}%"></div>
+                        </div>
+                        <span class="font-mono text-[11px] text-subtle tabular-nums flex items-center">${
+                          hasEditableProgress
+                            ? `<input id="progress-text-${anime.mal_id}" type="number" inputmode="numeric" min="0" ${total > 0 ? `max="${total}"` : ""} value="${watched}" data-action="set-progress" data-id="${anime.mal_id}" aria-label="Episodes watched of ${escapeHtml(anime.title)}" title="Type the number of episodes you've watched" class="progress-input w-[4.5ch] min-w-[2.5rem] mr-0.5 bg-transparent text-right text-fg rounded px-1 py-0.5 -my-0.5 border border-dashed border-line hover:border-subtle focus:border-solid focus:border-accent focus:outline-none focus:bg-surface cursor-text">`
+                            : `<span id="progress-text-${anime.mal_id}" class="text-fg">${watched}</span>`
+                        }/${total > 0 ? total : "?"}</span>
                     </div>
-                    <div id="behind-text-${anime.mal_id}" class="${behindIndicator.className}">${behindIndicator.text}</div>
+                    <div class="mt-1.5 flex items-center justify-between gap-2 min-h-[1.5rem]">
+                        <span id="behind-text-${anime.mal_id}" class="${behindIndicator.className}">${behindIndicator.text}</span>
+                        ${controlsHtml}
+                    </div>
                 </div>
             </div>
         `;
@@ -935,97 +1017,99 @@ function startCountdownLoop() {
   activeTimerInterval = setInterval(updateAllTimers, 1000);
 }
 
+function updateSpotlightTimer(now: number) {
+  const spotlight = document.getElementById("spotlight");
+  const id = Number(spotlight?.dataset.id);
+  if (!spotlight || !id) return;
+  const anime = animeWatchlist.find((a) => a.mal_id === id);
+  if (!anime) return;
+
+  const live = isAiringNow(anime, now);
+  const next = getNextAiringForAnime(anime, now);
+  document.getElementById("spotlight-countdown")?.classList.toggle("hidden", live || !next);
+  document.getElementById("spotlight-live")?.classList.toggle("hidden", !live);
+  if (live || !next) return;
+
+  const parts = getCountdownParts(Math.max(next - now, 0));
+  const set = (elId: string, value: number) => {
+    const el = document.getElementById(elId);
+    if (el) el.textContent = String(value).padStart(2, "0");
+  };
+  set("spot-days", parts.days);
+  set("spot-hours", parts.hours);
+  set("spot-minutes", parts.minutes);
+  set("spot-seconds", parts.seconds);
+}
+
 function updateAllTimers() {
+  const now = Date.now();
+  updateSpotlightTimer(now);
   animeWatchlist.forEach((anime) => {
     if (!anime.airing || !anime.broadcast || !anime.broadcast.day) return;
     const timerEl = document.getElementById(`countdown-timer-${anime.mal_id}`);
     if (!timerEl) return;
 
-    const now = Date.now();
     const nextAiringEpoch = getNextAiringForAnime(anime, now);
     if (!nextAiringEpoch) {
-      timerEl.textContent = "Schedule Pending...";
-      return;
-    }
-
-    const lastAiringAt = Math.max(
-      0,
-      ...getAiringSchedule(anime)
-        .map((entry) => entry.airingAt * 1000)
-        .filter((time) => time <= now),
-    );
-    if (lastAiringAt > 0 && now - lastAiringAt < 90 * 60 * 1000) {
-      timerEl.innerHTML = `<span class="text-emerald-400">Airing Now</span>`;
+      timerEl.textContent = "TBA";
       return;
     }
 
     const diff = nextAiringEpoch - now;
-    if (diff <= 0) {
-      timerEl.innerHTML = `<span class="text-emerald-400">Airing Now</span>`;
-    } else {
-      const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-      const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
-      const minutes = Math.floor((diff / 1000 / 60) % 60);
-      const seconds = Math.floor((diff / 1000) % 60);
-
-      let formatted = "";
-      if (days > 0) formatted += `${days}d `;
-      formatted += `${hours.toString().padStart(2, "0")}h ${minutes.toString().padStart(2, "0")}m ${seconds.toString().padStart(2, "0")}s`;
-      timerEl.textContent = formatted;
+    if (isAiringNow(anime, now) || diff <= 0) {
+      timerEl.innerHTML = `<span class="text-[#ff6b92] font-semibold">On air</span>`;
+      return;
     }
+
+    const { days, hours, minutes, seconds } = getCountdownParts(diff);
+    const pad = (n: number) => n.toString().padStart(2, "0");
+    timerEl.textContent =
+      days > 0
+        ? `${days}d ${pad(hours)}h ${pad(minutes)}m`
+        : `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
   });
+}
+
+function toggleTheme() {
+  const dark = !document.documentElement.classList.contains("dark");
+  applyTheme(dark);
+  writeStoredValue("theme", dark ? "dark" : "light");
+}
+
+function applyTheme(dark: boolean) {
+  document.documentElement.classList.toggle("dark", dark);
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", dark ? "#0c0c0e" : "#f6f5f2");
 }
 
 export function incrementProgress(malId: number, totalEpisodes: number) {
   const anime = animeWatchlist.find((a) => a.mal_id === malId);
   if (!anime) return;
-
-  const currentWatched = getUpdatedProgress(
-    Number(anime.episodes_watched_local) || 0,
-    1,
-    totalEpisodes,
-  );
-
-  anime.episodes_watched_local = currentWatched;
-  anime.episodes_watched_mal = currentWatched;
-  const saved = saveLocalWatchlistProgress();
-  watchlistRevision += 1;
-
-  const textEl = document.getElementById(`progress-text-${malId}`);
-  const barEl = document.getElementById(`progress-bar-${malId}`);
-
-  if (textEl) textEl.textContent = String(currentWatched);
-  if (barEl) {
-    const percentage =
-      totalEpisodes > 0
-        ? Math.min((currentWatched / totalEpisodes) * 100, 100)
-        : 0;
-    barEl.style.width = `${percentage}%`;
-  }
-
-  const indicatorEl = document.getElementById(`behind-text-${malId}`);
-  if (indicatorEl) {
-    const indicator = getBehindIndicatorData(anime);
-    indicatorEl.className = indicator.className;
-    indicatorEl.textContent = indicator.text;
-  }
-  updateProgressButtonStates(anime);
-  updateBehindSummary();
-  updateGuestStats();
-  showMiniToast(
-    saved
-      ? `Watched ep ${currentWatched}`
-      : "Progress changed but couldn't be saved in this browser.",
+  setProgress(
+    malId,
+    getUpdatedProgress(Number(anime.episodes_watched_local) || 0, 1, totalEpisodes),
   );
 }
 
 export function decrementProgress(malId: number, totalEpisodes: number) {
   const anime = animeWatchlist.find((a) => a.mal_id === malId);
   if (!anime) return;
+  setProgress(
+    malId,
+    getUpdatedProgress(Number(anime.episodes_watched_local) || 0, -1, totalEpisodes),
+  );
+}
 
+/** Sets watched episodes directly (guest mode), clamped to 0..total. */
+export function setProgress(malId: number, value: number) {
+  const anime = animeWatchlist.find((a) => a.mal_id === malId);
+  if (!anime) return;
+
+  const totalEpisodes = Number(anime.episodes_total) || 0;
   const currentWatched = getUpdatedProgress(
-    Number(anime.episodes_watched_local) || 0,
-    -1,
+    Number.isFinite(value) ? value : Number(anime.episodes_watched_local) || 0,
+    0,
     totalEpisodes,
   );
 
@@ -1035,14 +1119,13 @@ export function decrementProgress(malId: number, totalEpisodes: number) {
   watchlistRevision += 1;
 
   const textEl = document.getElementById(`progress-text-${malId}`);
-  const barEl = document.getElementById(`progress-bar-${malId}`);
+  if (textEl instanceof HTMLInputElement) textEl.value = String(currentWatched);
+  else if (textEl) textEl.textContent = String(currentWatched);
 
-  if (textEl) textEl.textContent = String(currentWatched);
+  const barEl = document.getElementById(`progress-bar-${malId}`);
   if (barEl) {
     const percentage =
-      totalEpisodes > 0
-        ? Math.min((currentWatched / totalEpisodes) * 100, 100)
-        : 0;
+      totalEpisodes > 0 ? Math.min((currentWatched / totalEpisodes) * 100, 100) : 0;
     barEl.style.width = `${percentage}%`;
   }
 
@@ -1057,7 +1140,7 @@ export function decrementProgress(malId: number, totalEpisodes: number) {
   updateGuestStats();
   showMiniToast(
     saved
-      ? `Watched ep ${currentWatched}`
+      ? `Watched ${currentWatched} episode${currentWatched === 1 ? "" : "s"}`
       : "Progress changed but couldn't be saved in this browser.",
   );
 }
@@ -1131,7 +1214,8 @@ export function removeAnime(malId: number) {
 function showMiniToast(message: string) {
   const toast = document.createElement("div");
   toast.className =
-    "fixed bottom-5 right-5 bg-gradient-to-r from-brand-600 to-indigo-600 text-white font-semibold text-xs py-3 px-5 rounded-xl shadow-2xl z-50 border border-brand-500/30 transition-all duration-300 transform translate-y-10 opacity-0";
+    "fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-fg text-canvas text-sm font-medium py-2.5 px-4 rounded-lg shadow-lg transition-all duration-200 translate-y-10 opacity-0";
+  toast.setAttribute("role", "status");
   toast.textContent = message;
   document.body.appendChild(toast);
 
@@ -1174,6 +1258,15 @@ export function openAnimeDetails(malId: number) {
     poster.alt = posterUrl ? `${anime.title} poster` : "";
     document.getElementById("modalPosterFallback")?.classList.toggle("hidden", Boolean(posterUrl));
   }
+  const bannerImg = document.getElementById("modalBannerImg") as HTMLImageElement | null;
+  if (bannerImg) {
+    const bannerUrl = getSafeHttpUrl(anime.banner_image) || getSafeHttpUrl(anime.image_url);
+    bannerImg.classList.toggle("hidden", !bannerUrl);
+    bannerImg.classList.toggle("blur-xl", !getSafeHttpUrl(anime.banner_image));
+    bannerImg.classList.toggle("scale-110", !getSafeHttpUrl(anime.banner_image));
+    if (bannerUrl) bannerImg.src = bannerUrl;
+    else bannerImg.removeAttribute("src");
+  }
   if (elements.modalTitle) {
     elements.modalTitle.textContent = anime.title;
   }
@@ -1183,7 +1276,7 @@ export function openAnimeDetails(malId: number) {
   }
   if (elements.modalScore) {
     elements.modalScore.textContent = anime.score
-      ? anime.score.toFixed(2)
+      ? anime.score.toFixed(1)
       : "N/A";
   }
   if (elements.modalBroadcast) {
@@ -1205,13 +1298,9 @@ export function openAnimeDetails(malId: number) {
 
   if (elements.modalStatusBadge) {
     elements.modalStatusBadge.textContent = anime.status;
-    if (anime.airing) {
-      elements.modalStatusBadge.className =
-        "inline-block text-[9px] font-black px-2.5 py-1 rounded-full mb-3 bg-emerald-500 text-white";
-    } else {
-      elements.modalStatusBadge.className =
-        "inline-block text-[9px] font-black px-2.5 py-1 rounded-full mb-3 bg-slate-700 text-slate-300";
-    }
+    elements.modalStatusBadge.className = anime.airing
+      ? "font-semibold text-positive"
+      : "font-semibold text-muted";
   }
 
   if (elements.modalGenres) {
@@ -1220,12 +1309,12 @@ export function openAnimeDetails(malId: number) {
       anime.genres.forEach((genre: any) => {
         const span = document.createElement("span");
         span.className =
-          "text-[10px] bg-slate-800 text-slate-300 px-2 py-1 rounded-lg font-semibold border border-darkBorder";
+          "text-xs bg-surface2 text-muted px-2.5 py-1 rounded-md";
         span.textContent = genre.name || genre;
         elements.modalGenres?.appendChild(span);
       });
     } else {
-      elements.modalGenres.innerHTML = `<span class="text-xs text-slate-500">No genres listed</span>`;
+      elements.modalGenres.innerHTML = `<span class="text-xs text-subtle">No genres listed</span>`;
     }
   }
   if (elements.modalTrailerBtn) {
@@ -1251,6 +1340,11 @@ export function openAnimeDetails(malId: number) {
     } else {
       link.style.display = "none";
     }
+  }
+  const watchLink = document.getElementById("modalWatchLink") as HTMLAnchorElement | null;
+  if (watchLink) {
+    watchLink.href = `https://www.miruro.tv/search?query=${encodeURIComponent(anime.title)}`;
+    watchLink.setAttribute("aria-label", `Watch ${anime.title} on Miruro (opens in a new tab)`);
   }
   elements.detailsModal?.classList.remove("hidden");
   elements.closeModalBtn?.focus();

@@ -63,6 +63,7 @@ const ANILIST_MEDIA_FIELDS = `
         extraLarge
         large
     }
+    bannerImage
     genres
     season
     seasonYear
@@ -196,6 +197,7 @@ function mapAniListMedia(
       media?.coverImage?.extraLarge ||
       media?.coverImage?.large ||
       "",
+    banner_image: typeof media?.bannerImage === "string" ? media.bannerImage : "",
     airing: status === "Currently Airing",
     status,
     episodes_total: Number(media?.episodes) || 0,
@@ -719,6 +721,7 @@ export function parseStoredWatchlist(raw: string | null): {
         trailer_url: stringOr(item.trailer_url),
         season: stringOr(item.season),
         url: stringOr(item.url),
+        banner_image: stringOr(item.banner_image),
         rewatching: item.rewatching === true,
         airing_schedule: Array.isArray(item.airing_schedule)
           ? item.airing_schedule.filter(

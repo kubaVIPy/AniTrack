@@ -14,6 +14,9 @@ import {
   parseStoredWatchlist,
   isCompletedAnime,
   getUpdatedProgress,
+  isUpcomingAnime,
+  getPremiereTimestamp,
+  getPremiereLabel,
 } from "./api";
 import { DAYS_OF_WEEK } from "./constants";
 
@@ -374,7 +377,7 @@ async function executeGuestSearch() {
                         ${poster ? `<img src="${escapeHtml(poster)}" class="w-9 h-[3.25rem] object-cover rounded-md ring-1 ring-line pointer-events-none flex-shrink-0" alt="">` : `<span class="w-9 h-[3.25rem] rounded-md bg-surface2 flex-shrink-0"></span>`}
                         <div class="min-w-0">
                             <div class="text-sm font-semibold truncate leading-snug">${escapeHtml(showTitle)}</div>
-                            <div class="text-xs text-subtle mt-0.5">${escapeHtml(show.status)} · ${show.episodes_total || "?"} eps${show.season && show.season !== "TBA" ? ` · ${escapeHtml(show.season)}` : ""}</div>
+                            <div class="text-xs text-subtle mt-0.5">${isUpcomingAnime(show) ? `Premieres ${escapeHtml(getPremiereLabel(show))}` : escapeHtml(show.status)} · ${show.episodes_total || "?"} eps${show.season && show.season !== "TBA" ? ` · ${escapeHtml(show.season)}` : ""}</div>
                         </div>
                     </div>
                     <button type="button" data-action="add-search-result" data-index="${index}" aria-label="Add ${escapeHtml(showTitle)} to watchlist" class="btn-secondary px-3 py-1.5 text-xs flex-shrink-0">Add</button>
@@ -604,7 +607,9 @@ function addOfflineAnime() {
   );
 }
 
-function renderUserHeader({ username, avatar, watchingCount }: any) {
+function renderUserHeader({ username, avatar }: any) {
+  const upcomingCount = animeWatchlist.filter(isUpcomingAnime).length;
+  const watchingCount = animeWatchlist.length - upcomingCount;
   if (elements.userProfile) {
     const avatarUrl = getSafeHttpUrl(avatar);
     elements.userProfile.innerHTML = `
@@ -615,7 +620,7 @@ function renderUserHeader({ username, avatar, watchingCount }: any) {
             }
             <div class="min-w-0 leading-tight">
                 <div class="text-sm font-semibold truncate">${escapeHtml(username)}</div>
-                <div class="text-[11px] text-subtle hidden sm:block">${watchingCount} watching</div>
+                <div class="text-[11px] text-subtle hidden sm:block">${watchingCount} watching${upcomingCount > 0 ? ` · ${upcomingCount} upcoming` : ""}</div>
             </div>
         `;
   }
@@ -668,6 +673,9 @@ function getBehindEpisodes(anime: any): number | null {
 function getBehindIndicatorData(anime: any) {
   const behindEpisodes = getBehindEpisodes(anime);
   const base = "text-xs";
+  if (isUpcomingAnime(anime)) {
+    return { text: "Not aired yet", className: `${base} text-subtle` };
+  }
   if (behindEpisodes === null) {
     return { text: "Release count unknown", className: `${base} text-subtle` };
   }
@@ -879,16 +887,18 @@ function renderWatchlist() {
     filteredList = filteredList.filter((a) => a.airing);
   } else if (activeFilters.airingStatus === "finished") {
     filteredList = filteredList.filter((a) => isCompletedAnime(a.status));
+  } else if (activeFilters.airingStatus === "upcoming") {
+    filteredList = filteredList.filter(isUpcomingAnime);
   }
 
   if (activeFilters.sort === "countdown") {
+    const rank = (a: any) => (a.airing ? 0 : isUpcomingAnime(a) ? 1 : 2);
+    const time = (a: any) =>
+      (a.airing ? getNextAiringForAnime(a) : getPremiereTimestamp(a)) || Infinity;
     filteredList.sort((a, b) => {
-      if (!a.airing && b.airing) return 1;
-      if (a.airing && !b.airing) return -1;
-      if (!a.airing && !b.airing) return 0;
-      const aTime = getNextAiringForAnime(a) || Infinity;
-      const bTime = getNextAiringForAnime(b) || Infinity;
-      return aTime - bTime;
+      const rankDiff = rank(a) - rank(b);
+      if (rankDiff !== 0 || rank(a) === 2) return rankDiff;
+      return time(a) - time(b);
     });
   } else if (activeFilters.sort === "score") {
     filteredList.sort((a, b) => b.score - a.score);
@@ -946,9 +956,16 @@ function renderWatchlist() {
     const poster = getSafeHttpUrl(anime.image_url);
     const hasCountdown = anime.airing && anime.broadcast?.day;
     const upcomingEpisode = hasCountdown ? getUpcomingEpisode(anime, now) : null;
+    const isUpcoming = isUpcomingAnime(anime);
+    const premiereLabel = isUpcoming ? getPremiereLabel(anime) : "";
+    const hasPremiereCountdown = isUpcoming && getPremiereTimestamp(anime, now) !== null;
 
     const metaParts = [
-      hasCountdown ? getShortSchedule(anime) : anime.status,
+      hasCountdown
+        ? getShortSchedule(anime)
+        : isUpcoming
+          ? `Premieres ${premiereLabel}`
+          : anime.status,
       anime.score ? `★ ${anime.score.toFixed(1)}` : "",
     ].filter(Boolean);
 
@@ -958,7 +975,12 @@ function renderWatchlist() {
          </button>`
       : "";
 
-    const posterStrip = hasCountdown
+    const posterStrip = isUpcoming
+      ? `<div class="absolute inset-x-0 bottom-0 bg-black/70 backdrop-blur-sm px-2.5 py-1.5 flex items-center justify-between gap-2 font-mono text-[11px] text-white pointer-events-none">
+            <span class="text-white/60">Premiere</span>
+            <span ${hasPremiereCountdown ? `id="countdown-timer-${anime.mal_id}" ` : ""}class="tabular-nums">${hasPremiereCountdown ? "--" : escapeHtml(premiereLabel)}</span>
+         </div>`
+      : hasCountdown
       ? `<div class="absolute inset-x-0 bottom-0 bg-black/70 backdrop-blur-sm px-2.5 py-1.5 flex items-center justify-between gap-2 font-mono text-[11px] text-white pointer-events-none">
             <span class="text-white/60">${upcomingEpisode ? `EP ${upcomingEpisode}` : "Next"}</span>
             <span id="countdown-timer-${anime.mal_id}" class="tabular-nums">--</span>
@@ -981,6 +1003,7 @@ function renderWatchlist() {
                 <div class="absolute top-2 left-2 flex gap-1 pointer-events-none">
                     ${behindCount > 0 ? `<span class="rounded-md bg-accent text-white text-[11px] font-bold px-1.5 py-0.5">+${behindCount}</span>` : ""}
                     ${anime.rewatching ? `<span class="rounded-md bg-black/65 text-white text-[11px] font-semibold px-1.5 py-0.5">Rewatch</span>` : ""}
+                    ${isUpcoming ? `<span class="rounded-md bg-black/65 text-white text-[11px] font-semibold px-1.5 py-0.5">${anime.planned ? "Planned · " : ""}Upcoming</span>` : ""}
                 </div>
                 ${posterStrip}
             </div>
@@ -1045,11 +1068,18 @@ function updateAllTimers() {
   const now = Date.now();
   updateSpotlightTimer(now);
   animeWatchlist.forEach((anime) => {
-    if (!anime.airing || !anime.broadcast || !anime.broadcast.day) return;
+    const upcoming = isUpcomingAnime(anime);
+    if (!upcoming && (!anime.airing || !anime.broadcast || !anime.broadcast.day)) return;
     const timerEl = document.getElementById(`countdown-timer-${anime.mal_id}`);
     if (!timerEl) return;
 
-    const nextAiringEpoch = getNextAiringForAnime(anime, now);
+    const nextAiringEpoch = upcoming
+      ? getPremiereTimestamp(anime, now)
+      : getNextAiringForAnime(anime, now);
+    if (upcoming && !nextAiringEpoch) {
+      timerEl.textContent = getPremiereLabel(anime);
+      return;
+    }
     if (!nextAiringEpoch) {
       timerEl.textContent = "TBA";
       return;
@@ -1280,7 +1310,9 @@ export function openAnimeDetails(malId: number) {
       : "N/A";
   }
   if (elements.modalBroadcast) {
-    elements.modalBroadcast.textContent = anime.broadcast?.string || "TBA";
+    elements.modalBroadcast.textContent = isUpcomingAnime(anime)
+      ? `Premieres ${getPremiereLabel(anime)}`
+      : anime.broadcast?.string || "TBA";
   }
   if (elements.modalStudio) {
     elements.modalStudio.textContent = anime.studio;
@@ -1297,7 +1329,9 @@ export function openAnimeDetails(malId: number) {
   }
 
   if (elements.modalStatusBadge) {
-    elements.modalStatusBadge.textContent = anime.status;
+    elements.modalStatusBadge.textContent = isUpcomingAnime(anime)
+      ? "Not yet aired"
+      : anime.status;
     elements.modalStatusBadge.className = anime.airing
       ? "font-semibold text-positive"
       : "font-semibold text-muted";

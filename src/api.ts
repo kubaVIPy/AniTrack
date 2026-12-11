@@ -23,6 +23,11 @@ query ($search: String) {
             genres
             season
             seasonYear
+            startDate {
+                year
+                month
+                day
+            }
             studios {
                 nodes {
                     name
@@ -67,6 +72,11 @@ const ANILIST_MEDIA_FIELDS = `
     genres
     season
     seasonYear
+    startDate {
+        year
+        month
+        day
+    }
     studios {
         nodes {
             name
@@ -94,7 +104,7 @@ query ($name: String) {
             large
         }
     }
-    MediaListCollection(userName: $name, type: ANIME, status_in: [CURRENT, REPEATING]) {
+    MediaListCollection(userName: $name, type: ANIME, status_in: [CURRENT, REPEATING, PLANNING]) {
         lists {
             entries {
                 status
@@ -165,6 +175,21 @@ function parseAiringSchedule(media: any): { airingAt: number; episode: number }[
   return schedule.sort((a: any, b: any) => a.airingAt - b.airingAt);
 }
 
+function parseStartDate(
+  value: any,
+): { year: number; month: number | null; day: number | null } | null {
+  const year = Number(value?.year);
+  if (!Number.isInteger(year) || year <= 0) return null;
+  const month = Number(value?.month);
+  const day = Number(value?.day);
+  const validMonth = Number.isInteger(month) && month >= 1 && month <= 12;
+  return {
+    year,
+    month: validMonth ? month : null,
+    day: validMonth && Number.isInteger(day) && day >= 1 && day <= 31 ? day : null,
+  };
+}
+
 function mapAniListMedia(
   media: any,
   progress = 0,
@@ -204,6 +229,9 @@ function mapAniListMedia(
     episodes_watched_mal: Number(progress) || 0,
     episodes_watched_local: Number(progress) || 0,
     rewatching: listStatus === "REPEATING",
+    planned: listStatus === "PLANNING",
+    upcoming: status === "TBA",
+    start_date: parseStartDate(media?.startDate),
     airing_schedule: parseAiringSchedule(media),
     score:
       Number(listScore) > 0
@@ -500,6 +528,12 @@ export async function fetchAniListUserList(username: string): Promise<{
     },
     anime: entries
       .filter((entry: any) => entry?.media && getAniListInternalId(entry.media))
+      // Plan-to-watch entries are only shown while the show hasn't premiered.
+      .filter(
+        (entry: any) =>
+          entry.status !== "PLANNING" ||
+          entry.media.status === "NOT_YET_RELEASED",
+      )
       .map((entry: any) =>
         mapAniListMedia(entry.media, entry.progress, entry.score, entry.status),
       ),
@@ -723,6 +757,11 @@ export function parseStoredWatchlist(raw: string | null): {
         url: stringOr(item.url),
         banner_image: stringOr(item.banner_image),
         rewatching: item.rewatching === true,
+        planned: item.planned === true,
+        start_date:
+          item.start_date && Number.isInteger(item.start_date.year)
+            ? item.start_date
+            : null,
         airing_schedule: Array.isArray(item.airing_schedule)
           ? item.airing_schedule.filter(
               (entry: any) =>
@@ -834,6 +873,52 @@ export function getReleasedEpisodeCount(
   }
   released = Math.max(released, 0);
   return total > 0 ? Math.min(released, total) : released;
+}
+
+/** True for shows that haven't premiered yet (AniList NOT_YET_RELEASED). */
+export function isUpcomingAnime(anime: any): boolean {
+  return normalizeAnimeStatus(anime?.status) === "TBA";
+}
+
+/**
+ * When an upcoming show premieres (ms), from AniList's episode schedule or,
+ * failing that, its full start date (midnight JST). Null when unknown/past.
+ */
+export function getPremiereTimestamp(anime: any, now = Date.now()): number | null {
+  if (!isUpcomingAnime(anime)) return null;
+  const first = getAiringSchedule(anime)[0];
+  if (first && first.airingAt * 1000 > now) return first.airingAt * 1000;
+  const start = anime?.start_date;
+  if (start?.year && start.month && start.day) {
+    const time = getUtcFromJst(start.year, start.month, start.day, 0, 0);
+    if (Number.isFinite(time) && time > now) return time;
+  }
+  return null;
+}
+
+const MONTH_NAMES = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/** Human-readable premiere: "Jan 8, 2027", "Jan 2027", "Winter 2027" or "TBA". */
+export function getPremiereLabel(anime: any): string {
+  const first = getAiringSchedule(anime)[0];
+  if (first) {
+    return new Date(first.airingAt * 1000).toLocaleDateString([], {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  }
+  const start = anime?.start_date;
+  if (start?.year && start.month && start.day) {
+    return `${MONTH_NAMES[start.month - 1]} ${start.day}, ${start.year}`;
+  }
+  if (start?.year && start.month) return `${MONTH_NAMES[start.month - 1]} ${start.year}`;
+  if (anime?.season && anime.season !== "TBA") return anime.season;
+  if (start?.year) return String(start.year);
+  return "TBA";
 }
 
 export function getLocalAiringDay(broadcast: any): number | null {
